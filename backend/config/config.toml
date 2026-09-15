@@ -1,0 +1,23 @@
+[server]
+port = "8080"
+allowed_origins = ["http://localhost:5173"]
+request_timeout_sec = 30
+max_upload_mb = 100
+
+[database]
+host = "localhost"
+port = 5432
+user = "postgres"
+password = "postgres"
+name = "flc"
+sslmode = "disable"
+max_open_conns = 25
+max_idle_conns = 5
+conn_max_lifetime_minutes = 30
+
+[jwt]
+secret = "FLC_MusayevSD_Secret_KEy!@#"
+
+[log]
+file = "flc.log"
+level = "info"

@@ -1,0 +1,557 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import ConfirmDialog from '../components/ConfirmDialog'
+import Modal from '../components/Modal'
+import useSignedUploadUrls from '../hooks/useSignedUploadUrls'
+import {
+  addTrackingExtraCost,
+  deleteTrackingFile,
+  fetchTracking,
+  uploadTrackingFiles,
+} from '../services/api'
+import { formatDateTime, getRequestErrorState } from '../utils/formatters'
+import { formatCny, formatCnyApprox, formatUsd } from '../utils/money'
+import {
+  formatExceptionCodes,
+  getKirimAcceptanceStatusLabel,
+} from '../utils/warehouseExceptions'
+
+const fileSections = [
+  { key: 'car_photos', label: 'Car info rasmlari', accept: 'image/*' },
+  { key: 'extra_docs', label: "Qo'shimcha hujjatlar", accept: 'image/*,.pdf,application/pdf' },
+]
+
+function isImageFile(path) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(path))
+}
+
+function getFileExtensionLabel(path) {
+  const name = path.split('/').pop() || ''
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) {
+    return 'FILE'
+  }
+  return name.slice(dot + 1).toUpperCase()
+}
+
+function TrackingDetailPage() {
+  const { id } = useParams()
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadState, setLoadState] = useState(null)
+  const [previewFile, setPreviewFile] = useState(null)
+  const [uploadingType, setUploadingType] = useState('')
+  const [deletingPath, setDeletingPath] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [extraDialogOpen, setExtraDialogOpen] = useState(false)
+  const [extraAmount, setExtraAmount] = useState('')
+  const [extraComment, setExtraComment] = useState('')
+  const [savingExtra, setSavingExtra] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setData(null)
+      setPreviewFile(null)
+      setLoadState(null)
+      setExtraDialogOpen(false)
+      setExtraAmount('')
+      setExtraComment('')
+      setLoading(true)
+      try {
+        const response = await fetchTracking(id)
+        if (active) {
+          setData(response)
+        }
+      } catch (error) {
+        if (active) {
+          setLoadState(getRequestErrorState(error))
+        }
+      } finally {
+        if (active) {
+          setLoading(false)
+        }
+      }
+    }
+    load()
+    return () => {
+      active = false
+    }
+  }, [id])
+
+  const tracking = data?.tracking
+  const cargoItems = data?.cargo_items || []
+  const unitCosts = data?.unit_costs || []
+  const extraCostEntries = data?.extra_cost_entries || []
+  const files = data?.files || {}
+  const carPhotos = files.car_photos || []
+  const extraDocs = files.extra_docs || []
+  const uploadPaths = useMemo(() => [...carPhotos, ...extraDocs], [carPhotos, extraDocs])
+  const signedUrls = useSignedUploadUrls(uploadPaths)
+
+  const totalCostUsd = Number(tracking?.amount_usd || 0) + Number(tracking?.extra_costs_usd || 0)
+  const extraFormValid =
+    Number(extraAmount) > 0 && String(extraComment || '').trim().length > 0
+
+  const closeExtraDialog = () => {
+    if (savingExtra) return
+    setExtraDialogOpen(false)
+    setExtraAmount('')
+    setExtraComment('')
+  }
+
+  const openExtraDialog = () => {
+    setExtraAmount('')
+    setExtraComment('')
+    setExtraDialogOpen(true)
+  }
+
+  const handleUpload = async (fileType, event) => {
+    const selected = Array.from(event.target.files || [])
+    event.target.value = ''
+    if (selected.length === 0) return
+    setUploadingType(fileType)
+    try {
+      const response = await uploadTrackingFiles(id, fileType, selected)
+      setData((current) => ({
+        ...current,
+        files: response.files || current?.files || {},
+      }))
+    } catch {
+      // toast
+    } finally {
+      setUploadingType('')
+    }
+  }
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget?.path) return
+    const path = deleteTarget.path
+    setDeletingPath(path)
+    try {
+      const response = await deleteTrackingFile(id, path)
+      setData((current) => ({
+        ...current,
+        files: response.files || current?.files || {},
+      }))
+      if (previewFile?.path === path) setPreviewFile(null)
+      setDeleteTarget(null)
+    } catch {
+      // toast
+    } finally {
+      setDeletingPath('')
+    }
+  }
+
+  const handleAddExtraCost = async () => {
+    if (!tracking || !extraFormValid) return
+    setSavingExtra(true)
+    try {
+      const response = await addTrackingExtraCost(id, extraAmount, extraComment)
+      setData((current) => ({
+        ...current,
+        tracking: response.tracking || current?.tracking,
+        cargo_items: response.cargo_items || current?.cargo_items,
+        unit_costs: response.unit_costs || current?.unit_costs,
+        extra_cost_entries: response.extra_cost_entries || current?.extra_cost_entries,
+      }))
+      setExtraDialogOpen(false)
+      setExtraAmount('')
+      setExtraComment('')
+    } catch {
+      // toast
+    } finally {
+      setSavingExtra(false)
+    }
+  }
+
+  const renderFileSection = (section) => {
+    const list = files[section.key] || []
+    return (
+      <div key={section.key} className="zayavka-detail__section">
+        <div className="zayavka-form__section-header">
+          <h2>{section.label}</h2>
+          <label className="file-upload-button">
+            {uploadingType === section.key ? 'Yuklanmoqda...' : "Fayl qo'shish"}
+            <input
+              type="file"
+              multiple
+              accept={section.accept}
+              disabled={uploadingType === section.key || Boolean(deletingPath)}
+              onChange={(event) => void handleUpload(section.key, event)}
+            />
+          </label>
+        </div>
+        {list.length === 0 && <p className="content-message">Fayl yo&apos;q</p>}
+        {list.length > 0 && (
+          <div className="zayavka-files-grid">
+            {list.map((path) => {
+              const url = signedUrls[path]
+              const kind = isImageFile(path) ? 'image' : 'file'
+              const isDeleting = deletingPath === path
+              return (
+                <div key={path} className="zayavka-file-card-wrap">
+                  <button
+                    type="button"
+                    className="zayavka-file-card"
+                    onClick={() => url && setPreviewFile({ path, url, kind })}
+                    disabled={!url || isDeleting}
+                  >
+                    {kind === 'image' && url ? (
+                      <img src={url} alt={path} className="zayavka-file-card__thumb" />
+                    ) : (
+                      <div className="ram-file-preview ram-file-preview--pdf zayavka-file-card__pdf">
+                        <span>{getFileExtensionLabel(path)}</span>
+                        <small>{path.split('/').pop()}</small>
+                      </div>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="zayavka-file-card__delete"
+                    aria-label="Faylni o'chirish"
+                    disabled={Boolean(deletingPath)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setDeleteTarget({ path, name: path.split('/').pop() })
+                    }}
+                  >
+                    {isDeleting ? '...' : '×'}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <section className="content-card content-card--fill tracking-detail-page">
+      <div className="content-card__header">
+        <Link to="/tracking/royhat" className="back-link">
+          ← Tracking ro&apos;yxatiga qaytish
+        </Link>
+        <h1>Tracking ma&apos;lumotlari</h1>
+        {tracking && <p>ID: {tracking.id}</p>}
+      </div>
+
+      {loading && <p className="content-message">Yuklanmoqda...</p>}
+      {!loading && (loadState === 'not-found' || (!loadState && !tracking)) && (
+        <p className="content-message">Tracking topilmadi</p>
+      )}
+      {!loading && loadState === 'error' && (
+        <p className="content-error" role="alert">
+          Tracking ma&apos;lumotlarini yuklab bo&apos;lmadi
+        </p>
+      )}
+
+      {!loading && tracking && (
+        <div className="zayavka-detail">
+          {tracking.has_open_exception && (
+            <div className="tracking-issue-banner" role="status">
+              <strong>Muammo</strong>
+              <span>
+                Bu trackingda {tracking.open_exception_count || 1} ta yopilmagan kirim
+                muammosi mavjud. Batafsil ma&apos;lumot uchun yuklar jadvalini ko&apos;ring yoki{' '}
+                <Link to="/ombor/muammolar">muammolar sahifasiga</Link> o&apos;ting.
+              </span>
+            </div>
+          )}
+          {!tracking.has_open_exception && tracking.resolved_exception_count > 0 && (
+            <div className="tracking-issue-banner tracking-issue-banner--resolved" role="status">
+              <strong>Yopilgan muammo</strong>
+              <span>
+                Bu trackingda {tracking.resolved_exception_count} ta yopilgan kirim muammosi bor.
+              </span>
+            </div>
+          )}
+
+          <div className="info-grid info-grid--compact">
+            <article className="info-item">
+              <span className="info-item__label">Zayavka</span>
+              <span className="info-item__value">
+                <Link to={`/zayavka/${tracking.zayavka_id}`}>
+                  #{tracking.zayavka_id} {tracking.zayavka_name || ''}
+                </Link>
+              </span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Ombor</span>
+              <span className="info-item__value">{tracking.warehouse_name || '-'}</span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Agent</span>
+              <span className="info-item__value">{tracking.agent_name || '-'}</span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Ortilish sanasi</span>
+              <span className="info-item__value">{tracking.loading_date}</span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Yetib borish sanasi</span>
+              <span className="info-item__value">{tracking.expected_arrival_date || '—'}</span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Fura nomeri</span>
+              <span className="info-item__value">{tracking.car_number}</span>
+            </article>
+            <article className="info-item">
+              <span className="info-item__label">Yaratilgan</span>
+              <span className="info-item__value">{formatDateTime(tracking.created_at)}</span>
+            </article>
+          </div>
+
+          <div className="zayavka-detail__section bid-section--costs">
+            <h2>Xarajatlar</h2>
+            <div className="bid-cost-summary">
+              <div className="bid-cost-summary__item">
+                <span>Summa</span>
+                <strong>{formatUsd(tracking.amount_usd)}</strong>
+                {Number(tracking.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApprox(tracking.amount_usd, tracking.usd_cny_rate)}</small>
+                ) : null}
+              </div>
+              <div className="bid-cost-summary__item">
+                <span>Qo&apos;shimcha</span>
+                <strong>{formatUsd(tracking.extra_costs_usd)}</strong>
+                {Number(tracking.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApprox(tracking.extra_costs_usd, tracking.usd_cny_rate)}</small>
+                ) : null}
+              </div>
+              <div className="bid-cost-summary__item">
+                <span>Jami</span>
+                <strong>{formatUsd(totalCostUsd)}</strong>
+                {Number(tracking.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApprox(totalCostUsd, tracking.usd_cny_rate)}</small>
+                ) : null}
+              </div>
+              <div className="bid-cost-summary__item">
+                <span>Kurs</span>
+                <strong>{tracking.usd_cny_rate || '—'}</strong>
+              </div>
+            </div>
+
+            <div className="tracking-extra-edit">
+              <button type="button" className="primary-button" onClick={openExtraDialog}>
+                Qo&apos;shimcha xarajat qo&apos;shish
+              </button>
+            </div>
+
+            {extraCostEntries.length > 0 && (
+              <div className="table-wrap tracking-extra-entries">
+                <table className="data-table data-table--compact">
+                  <thead>
+                    <tr>
+                      <th>Sana</th>
+                      <th>Summa ($)</th>
+                      <th>Summa (¥)</th>
+                      <th>Sabab</th>
+                      <th>Kim</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {extraCostEntries.map((row) => (
+                      <tr key={row.id}>
+                        <td>{formatDateTime(row.created_at)}</td>
+                        <td>{formatUsd(row.amount_usd)}</td>
+                        <td>{formatCny(row.amount_cny)}</td>
+                        <td>{row.comment || '—'}</td>
+                        <td>{row.created_by_username || (row.created_by ? `#${row.created_by}` : '—')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {unitCosts.length > 0 && (
+              <div className="table-wrap">
+                <table className="data-table data-table--compact">
+                  <thead>
+                    <tr>
+                      <th>Mahsulot</th>
+                      <th>Agent</th>
+                      <th>Miqdor</th>
+                      <th>Summa ($)</th>
+                      <th>Summa (¥)</th>
+                      <th>Donasi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unitCosts.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.cargo_name || `#${row.cargo_item_id}`}</td>
+                        <td>{row.agent_name || '—'}</td>
+                        <td>{row.shipped_quantity}</td>
+                        <td>{formatUsd(row.amount_usd)}</td>
+                        <td>{formatCny(row.amount_cny)}</td>
+                        <td>{formatUsd(row.unit_cost)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="zayavka-detail__section">
+            <h2>Ortilgan yuklar</h2>
+            {cargoItems.length === 0 && <p className="content-message">Yuklar yo&apos;q</p>}
+            {cargoItems.length > 0 && (
+              <div className="table-wrap">
+                <table className="data-table data-table--compact">
+                  <thead>
+                    <tr>
+                      <th>Nomi</th>
+                      <th>Model</th>
+                      <th>Reja</th>
+                      <th>Ortilgan</th>
+                      <th>Qabul</th>
+                      <th>Ulush ($)</th>
+                      <th>Holat</th>
+                      <th>Muammo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cargoItems.map((item) => (
+                      <tr
+                        key={item.id}
+                        className={
+                          item.has_open_exception
+                            ? 'data-table__row--exception'
+                            : item.is_complete
+                              ? 'data-table__row--loaded'
+                              : undefined
+                        }
+                      >
+                        <td>{item.name}</td>
+                        <td>{item.model || '-'}</td>
+                        <td>{item.planned_quantity ?? item.quantity}</td>
+                        <td>{item.shipped_quantity ?? item.quantity}</td>
+                        <td>{item.accepted_quantity ?? 0}</td>
+                        <td>{formatUsd(item.amount_usd)}</td>
+                        <td>{getKirimAcceptanceStatusLabel(item)}</td>
+                        <td>
+                          {item.has_open_exception ? (
+                            <span className="zayavka-issue-label">
+                              {formatExceptionCodes(item.open_exception_codes) || 'Muammo'}
+                            </span>
+                          ) : item.resolved_exception_count > 0 ? (
+                            <span className="zayavka-issue-label zayavka-issue-label--resolved">
+                              Yopilgan muammo
+                            </span>
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {fileSections.map((section) => renderFileSection(section))}
+        </div>
+      )}
+
+      <Modal
+        open={Boolean(previewFile)}
+        title={previewFile?.path?.split('/').pop() || 'Fayl'}
+        onClose={() => setPreviewFile(null)}
+      >
+        {previewFile?.kind === 'image' ? (
+          <img
+            src={previewFile.url}
+            alt={previewFile.path}
+            className="zayavka-preview-modal__image"
+          />
+        ) : (
+          <div className="zayavka-preview-modal__download">
+            <p>{previewFile?.path?.split('/').pop()}</p>
+            <a href={previewFile?.url} download className="primary-button">
+              Yuklab olish
+            </a>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Faylni o'chirish"
+        description={
+          deleteTarget ? `"${deleteTarget.name}" faylini o'chirishni tasdiqlaysizmi?` : ''
+        }
+        confirmLabel="O'chirish"
+        danger
+        loading={Boolean(deletingPath)}
+        onConfirm={() => void handleDeleteConfirm()}
+        onCancel={() => {
+          if (!deletingPath) setDeleteTarget(null)
+        }}
+      />
+
+      {extraDialogOpen && (
+        <div className="dialog-overlay" onClick={closeExtraDialog}>
+          <div className="dialog-card" onClick={(event) => event.stopPropagation()}>
+            <div className="dialog-card__titlebar">
+              <h2 className="dialog-card__title">Qo&apos;shimcha xarajat qo&apos;shish</h2>
+            </div>
+            <div className="dialog-card__body">
+              <label className="resolve-dialog__field">
+                <span>Summa ($)</span>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={extraAmount}
+                  disabled={savingExtra}
+                  onChange={(event) => setExtraAmount(event.target.value)}
+                  placeholder="0.00"
+                />
+                <span className="zayavka-form__hint zayavka-form__hint--fixed">
+                  {extraAmount !== '' && Number(tracking?.usd_cny_rate) > 0
+                    ? formatCnyApprox(extraAmount, tracking.usd_cny_rate)
+                    : 'Mahsulot tan narxi qayta hisoblanadi'}
+                </span>
+              </label>
+              <label className="resolve-dialog__field">
+                <span>Sabab</span>
+                <textarea
+                  rows={3}
+                  value={extraComment}
+                  disabled={savingExtra}
+                  onChange={(event) => setExtraComment(event.target.value)}
+                  placeholder="Qo'shimcha xarajat sababi..."
+                />
+              </label>
+              <div className="dialog-card__actions">
+                <button
+                  type="button"
+                  className="ghost-button"
+                  disabled={savingExtra}
+                  onClick={closeExtraDialog}
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!extraFormValid || savingExtra}
+                  onClick={() => void handleAddExtraCost()}
+                >
+                  {savingExtra ? 'Saqlanmoqda...' : 'Tasdiqlash'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+export default TrackingDetailPage

@@ -1,0 +1,2 @@
+ALTER TABLE trackings
+ADD COLUMN IF NOT EXISTS region_id BIGINT REFERENCES regions(id);

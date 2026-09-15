@@ -1,0 +1,21 @@
+1. Заказ яратилиши процесси.
+	3 хил тип:
+		тайёр махсулот
+		запчасть (сырё)
+		оборудование
+	Количество
+	Огирлиги
+	Хажм
+	Фура док (расм бир нечта)
+	0104780092900100217)J"SZjilV"io?p%Q?n+
+	
+	
+	/zayavka/royhat jadvalda yetkazib-beruvchi, qabul-qiluvchi
+	
+	
+	Yangi Tracking
+		- ortilish sanasi
+		- car info fura nomeri, summa yuan, rasm bir nechta
+		- qo'shimcha xarajatlar yuan
+		- qo'shimcha docs
+		- zayavka tanlash

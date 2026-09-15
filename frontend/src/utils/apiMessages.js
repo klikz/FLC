@@ -1,0 +1,179 @@
+const errorMessages = {
+  'invalid payload': 'Noto\'g\'ri ma\'lumot yuborildi',
+  'invalid credentials': 'Login yoki parol noto\'g\'ri',
+  'database error': 'Ma\'lumotlar bazasi xatosi',
+  'user not found': 'Foydalanuvchi topilmadi',
+  'username already exists': 'Bu foydalanuvchi nomi allaqachon mavjud',
+  'cannot delete yourself': 'O\'zingizni o\'chirib bo\'lmaydi',
+  'admin access required': 'Administrator huquqi talab qilinadi',
+  'missing auth header': 'Avtorizatsiya talab qilinadi',
+  'invalid token': 'Yaroqsiz token',
+  'permission denied': 'Ruxsat yo\'q',
+  'no permission': 'Ruxsat yo\'q',
+  'short name already exists': 'Bu qisqa nom allaqachon mavjud',
+  'unit not found': 'O\'lchov birligi topilmadi',
+  'unit in use': 'O\'lchov birligi ishlatilmoqda, o\'chirib bo\'lmaydi',
+  'measurement unit not found': 'O\'lchov birligi topilmadi',
+  'yur type already exists': 'Bu yuk turi allaqachon mavjud',
+  'yur type not found': 'Yuk turi topilmadi',
+  'supplier already exists': 'Bu yetkazib beruvchi allaqachon mavjud',
+  'supplier not found': 'Yetkazib beruvchi topilmadi',
+  'supplier in use': 'Yetkazib beruvchi ishlatilmoqda, o\'chirib bo\'lmaydi',
+  'receiver already exists': 'Bu qabul qiluvchi allaqachon mavjud',
+  'receiver not found': 'Qabul qiluvchi topilmadi',
+  'receiver in use': 'Qabul qiluvchi ishlatilmoqda, o\'chirib bo\'lmaydi',
+  'zayavka not found': 'Zayavka topilmadi',
+  'invalid document type': 'Hujjat turi noto\'g\'ri',
+  'no images uploaded': 'RAM rasmlari yuklanmadi',
+  'no files uploaded': 'Fayllar yuklanmadi',
+  'only images allowed': 'Faqat rasm fayllari yuklanadi',
+  'only png or pdf allowed': 'Faqat PNG yoki PDF fayllar yuklanadi',
+  'only image or pdf allowed': 'Faqat rasm yoki PDF fayllar yuklanadi',
+  'only image allowed': 'Faqat rasm fayllari yuklanadi',
+  'status already exists': 'Bu status allaqachon mavjud',
+  'status not found': 'Status topilmadi',
+  'invalid load rule': 'Yuklash qoidasi noto\'g\'ri',
+  'tracking not found': 'Tracking topilmadi',
+  'cargo item not found': 'Yuk pozitsiyasi topilmadi',
+  'cargo item already loaded': 'Bu yuk pozitsiyasi allaqachon ortilgan',
+  'invalid cargo selection': 'Yuk pozitsiyalari noto\'g\'ri tanlangan',
+  'no shipped cargo': 'Kamida bitta yuk uchun ortilgan miqdor kiriting',
+  'invalid kirim quantities': 'Kirim miqdorlari noto\'g\'ri',
+  'invalid exception code': 'Muammo kodi noto\'g\'ri',
+  'kirim already complete': 'Bu yuk bo\'yicha kirim allaqachon yakunlangan',
+  'exception not found': 'Muammo topilmadi',
+  'balance item not found': 'Balans yuk topilmadi',
+  'invalid exception status': 'Muammo statusi noto\'g\'ri',
+  'cargo has open exception': 'Yukda ochiq muammo bor, ortib bo\'lmaydi',
+  'invalid loading date': 'Ortilish sanasi noto\'g\'ri',
+  'invalid cargo ready at': 'Yuk tayyor bo\'lish sanasi noto\'g\'ri',
+  'weight capacity exceeded': 'Yuk og\'irligi mashina limitidan oshib ketdi',
+  'amount mismatch': 'Umumiy summa va mahsulotlar yig\'indisi mos emas',
+  'invalid usd_cny_rate': 'USD/CNY kursi noto\'g\'ri',
+  'invalid file type': 'Fayl turi noto\'g\'ri',
+}
+
+const successMessages = {
+  'password updated': 'Parol muvaffaqiyatli yangilandi',
+  'user deleted': 'Foydalanuvchi muvaffaqiyatli o\'chirildi',
+}
+
+function translateMessage(message, dictionary, fallback) {
+  if (!message) {
+    return fallback
+  }
+  return dictionary[message] || message
+}
+
+export function getErrorMessage(error) {
+  if (error.response?.status === 403) {
+    const routeName = error.response?.data?.route_name
+    if (routeName) {
+      return `Ruxsat yo'q: ${routeName}`
+    }
+  }
+
+  const backendMessage = error.response?.data?.error
+  if (backendMessage) {
+    return translateMessage(backendMessage, errorMessages, 'So\'rov bajarilmadi')
+  }
+
+  if (error.message === 'Network Error') {
+    return 'Server bilan bog\'lanib bo\'lmadi'
+  }
+
+  return 'So\'rov bajarilmadi'
+}
+
+export function getSuccessMessage(response) {
+  const data = response.data
+  const backendMessage = data?.message
+
+  if (backendMessage) {
+    return translateMessage(backendMessage, successMessages, backendMessage)
+  }
+
+  const method = response.config.method?.toUpperCase()
+  const url = response.config.url || ''
+
+  if (method === 'POST' && url.endsWith('/auth/login')) {
+    return 'Muvaffaqiyatli kirildi'
+  }
+  if (method === 'POST' && url.endsWith('/users')) {
+    return 'Foydalanuvchi muvaffaqiyatli yaratildi'
+  }
+  if (method === 'POST' && url.endsWith('/zayavkas')) {
+    return 'Zayavka muvaffaqiyatli yaratildi'
+  }
+  if (method === 'POST' && url.includes('/ram-images')) {
+    return 'RAM rasmlari muvaffaqiyatli yuklandi'
+  }
+  if (method === 'POST' && url.includes('/documents')) {
+    return 'Hujjatlar muvaffaqiyatli yuklandi'
+  }
+  if (method === 'DELETE' && url.includes('/documents')) {
+    return "Hujjat muvaffaqiyatli o'chirildi"
+  }
+  if (method === 'POST' && url.includes('/trackings/') && url.includes('/files')) {
+    return 'Fayllar muvaffaqiyatli yuklandi'
+  }
+  if (method === 'DELETE' && url.includes('/trackings/') && url.includes('/files')) {
+    return "Fayl muvaffaqiyatli o'chirildi"
+  }
+  if (method === 'POST' && url.includes('/extra-costs')) {
+    return "Qo'shimcha xarajat qo'shildi"
+  }
+  if (method === 'POST' && url.endsWith('/measurement-units')) {
+    return 'O\'lchov birligi muvaffaqiyatli yaratildi'
+  }
+  if (method === 'DELETE' && url.includes('/measurement-units/')) {
+    return 'O\'lchov birligi muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'POST' && url.endsWith('/yur-types')) {
+    return 'Yuk turi muvaffaqiyatli yaratildi'
+  }
+  if (method === 'DELETE' && url.includes('/yur-types/')) {
+    return 'Yuk turi muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'POST' && url.endsWith('/suppliers')) {
+    return 'Yetkazib beruvchi muvaffaqiyatli yaratildi'
+  }
+  if (method === 'DELETE' && url.includes('/suppliers/')) {
+    return 'Yetkazib beruvchi muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'POST' && url.endsWith('/receivers')) {
+    return 'Qabul qiluvchi muvaffaqiyatli yaratildi'
+  }
+  if (method === 'DELETE' && url.includes('/receivers/')) {
+    return 'Qabul qiluvchi muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'PATCH' && url.includes('/password')) {
+    return 'Parol muvaffaqiyatli yangilandi'
+  }
+  if (method === 'PATCH' && url.includes('/users/')) {
+    return 'Role muvaffaqiyatli yangilandi'
+  }
+  if (method === 'DELETE' && url.includes('/users/')) {
+    return 'Foydalanuvchi muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'PUT' && url.includes('/permissions/')) {
+    return data?.allowed ? 'Ruxsat berildi' : 'Ruxsat olindi'
+  }
+  if (method === 'POST' && url.includes('/permission/')) {
+    return data?.status ? 'Ruxsat berildi' : 'Ruxsat olindi'
+  }
+  if (method === 'POST' && url.endsWith('/zayavka-statuses')) {
+    return 'Status muvaffaqiyatli yaratildi'
+  }
+  if (method === 'DELETE' && url.includes('/zayavka-statuses/')) {
+    return 'Status muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'POST' && url.endsWith('/trackings')) {
+    return 'Tracking muvaffaqiyatli yaratildi'
+  }
+  if (method === 'POST' && url.includes('/trackings/') && url.includes('/files')) {
+    return 'Fayllar muvaffaqiyatli yuklandi'
+  }
+
+  return 'Amal muvaffaqiyatli bajarildi'
+}

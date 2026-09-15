@@ -1,0 +1,172 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"logistics-backend/internal/models"
+)
+
+type AgentLedgerFilter struct {
+	AgentID int64
+	From    string
+	To      string
+}
+
+func validateExceptionAmount(rejectedQuantity, amountUSD float64) error {
+	if rejectedQuantity > 0 && amountUSD <= 0 {
+		return ErrInvalidExceptionAmount
+	}
+	if rejectedQuantity == 0 && amountUSD > 0 {
+		return ErrInvalidExceptionAmount
+	}
+	return nil
+}
+
+func summarizeAgentLedger(entries []models.AgentLedgerEntry) models.AgentLedgerSummary {
+	summary := models.AgentLedgerSummary{}
+	for _, item := range entries {
+		if item.Direction == models.AgentLedgerDirectionPlus {
+			summary.TotalPlusUSD += item.AmountUSD
+			summary.TotalPlusCNY += item.AmountCNY
+		} else if item.Direction == models.AgentLedgerDirectionMinus {
+			summary.TotalMinusUSD += item.AmountUSD
+			summary.TotalMinusCNY += item.AmountCNY
+		}
+	}
+	summary.BalanceUSD = summary.TotalPlusUSD - summary.TotalMinusUSD
+	summary.BalanceCNY = summary.TotalPlusCNY - summary.TotalMinusCNY
+	return summary
+}
+
+func (r *Repo) createAgentLedgerEntryTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	entry models.AgentLedgerEntry,
+) error {
+	if entry.AgentID <= 0 || entry.AmountUSD <= 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO agent_ledger_entries (
+			agent_id, entry_type, direction, amount_usd, usd_cny_rate, amount_cny, tracking_id,
+			warehouse_exception_id, warehouse_transfer_id, zayavka_id,
+			comment, created_by
+		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), NULLIF($11, ''), NULLIF($12, 0))`,
+		entry.AgentID,
+		entry.EntryType,
+		entry.Direction,
+		entry.AmountUSD,
+		entry.UsdCnyRate,
+		entry.AmountCNY,
+		entry.TrackingID,
+		entry.WarehouseExceptionID,
+		entry.WarehouseTransferID,
+		entry.ZayavkaID,
+		strings.TrimSpace(entry.Comment),
+		entry.CreatedBy,
+	)
+	return err
+}
+
+func (r *Repo) AgentLedgerReport(
+	ctx context.Context,
+	filter AgentLedgerFilter,
+) (models.AgentLedgerReportResponse, error) {
+	agents, err := r.ListAgents(ctx, "")
+	if err != nil {
+		return models.AgentLedgerReportResponse{}, err
+	}
+
+	query := `SELECT e.id,
+	                 e.agent_id,
+	                 COALESCE(a.name, ''),
+	                 e.entry_type,
+	                 e.direction,
+	                 e.amount_usd,
+	                 e.usd_cny_rate,
+	                 e.amount_cny,
+	                 COALESCE(we.warehouse_id, t.warehouse_id, 0),
+	                 COALESCE(e.tracking_id, 0),
+	                 COALESCE(e.warehouse_exception_id, 0),
+	                 COALESCE(e.warehouse_transfer_id, 0),
+	                 COALESCE(e.zayavka_id, 0),
+	                 COALESCE(z.general_name, ''),
+	                 COALESCE(e.comment, ''),
+	                 COALESCE(e.created_by, 0),
+	                 COALESCE(u.username, ''),
+	                 e.created_at
+	          FROM agent_ledger_entries e
+	          LEFT JOIN agents a ON a.id = e.agent_id
+	          LEFT JOIN warehouse_exceptions we ON we.id = e.warehouse_exception_id
+	          LEFT JOIN trackings t ON t.id = e.tracking_id
+	          LEFT JOIN zayavkas z ON z.id = e.zayavka_id
+	          LEFT JOIN users u ON u.id = e.created_by
+	          WHERE 1 = 1`
+	args := make([]any, 0, 3)
+	argIndex := 1
+	if filter.AgentID > 0 {
+		query += fmt.Sprintf(" AND e.agent_id = $%d", argIndex)
+		args = append(args, filter.AgentID)
+		argIndex++
+	}
+	if strings.TrimSpace(filter.From) != "" {
+		query += fmt.Sprintf(" AND e.created_at >= $%d::date", argIndex)
+		args = append(args, strings.TrimSpace(filter.From))
+		argIndex++
+	}
+	if strings.TrimSpace(filter.To) != "" {
+		query += fmt.Sprintf(" AND e.created_at < ($%d::date + INTERVAL '1 day')", argIndex)
+		args = append(args, strings.TrimSpace(filter.To))
+		argIndex++
+	}
+	query += " ORDER BY e.created_at DESC, e.id DESC"
+
+	rows, err := r.store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return models.AgentLedgerReportResponse{}, err
+	}
+	defer rows.Close()
+
+	response := models.AgentLedgerReportResponse{
+		Agents:  agents,
+		Entries: make([]models.AgentLedgerEntry, 0),
+	}
+	for rows.Next() {
+		var item models.AgentLedgerEntry
+		var createdAt time.Time
+		if err := rows.Scan(
+			&item.ID,
+			&item.AgentID,
+			&item.AgentName,
+			&item.EntryType,
+			&item.Direction,
+			&item.AmountUSD,
+			&item.UsdCnyRate,
+			&item.AmountCNY,
+			&item.WarehouseID,
+			&item.TrackingID,
+			&item.WarehouseExceptionID,
+			&item.WarehouseTransferID,
+			&item.ZayavkaID,
+			&item.ZayavkaName,
+			&item.Comment,
+			&item.CreatedBy,
+			&item.CreatedByUsername,
+			&createdAt,
+		); err != nil {
+			return models.AgentLedgerReportResponse{}, err
+		}
+		item.CreatedAt = createdAt.Format(time.RFC3339)
+		response.Entries = append(response.Entries, item)
+	}
+	if err := rows.Err(); err != nil {
+		return models.AgentLedgerReportResponse{}, err
+	}
+	response.Summary = summarizeAgentLedger(response.Entries)
+	return response, nil
+}

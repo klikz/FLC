@@ -1,0 +1,5 @@
+ALTER TABLE zayavkas
+ADD COLUMN IF NOT EXISTS region_id BIGINT REFERENCES regions(id);
+
+ALTER TABLE trackings
+DROP COLUMN IF EXISTS region_id;
