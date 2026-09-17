@@ -12,6 +12,8 @@ export function toUsd(cny, rate) {
   return roundMoney((Number(cny) || 0) / fx)
 }
 
+export const MONEY_MASK = '*******'
+
 export function formatUsd(value) {
   const amount = Number(value) || 0
   return `$${amount.toLocaleString('uz-UZ', {
@@ -30,4 +32,20 @@ export function formatCny(value) {
 
 export function formatCnyApprox(usd, rate) {
   return `≈ ${formatCny(toCny(usd, rate))}`
+}
+
+export function formatUsdMasked(value, canView) {
+  return canView ? formatUsd(value) : MONEY_MASK
+}
+
+export function formatCnyMasked(value, canView) {
+  return canView ? formatCny(value) : MONEY_MASK
+}
+
+export function formatCnyApproxMasked(usd, rate, canView) {
+  return canView ? formatCnyApprox(usd, rate) : MONEY_MASK
+}
+
+export function formatMoneyTextMasked(text, canView) {
+  return canView ? text : MONEY_MASK
 }

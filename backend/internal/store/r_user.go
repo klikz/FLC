@@ -153,7 +153,29 @@ func (r *Repo) GrantAllRoutesToUser(ctx context.Context, userID int64) error {
 	return err
 }
 
+func (r *Repo) GrantProfileRouteToUser(ctx context.Context, userID int64) error {
+	_, err := r.store.db.ExecContext(
+		ctx,
+		`INSERT INTO permissions (user_id, route_id)
+		 SELECT $1, r.id FROM routes r WHERE r.route = '/api/profile'
+		 ON CONFLICT (user_id, route_id) DO NOTHING`,
+		userID,
+	)
+	return err
+}
+
 func (r *Repo) EnsureRouteAndCheckPermission(ctx context.Context, userID int64, route string) (bool, error) {
+	ok, err := r.UserHasRoute(ctx, userID, route)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, errors.New("no permission")
+	}
+	return true, nil
+}
+
+func (r *Repo) UserHasRoute(ctx context.Context, userID int64, route string) (bool, error) {
 	var ok bool
 	err := r.store.db.QueryRowContext(
 		ctx,
@@ -167,15 +189,35 @@ func (r *Repo) EnsureRouteAndCheckPermission(ctx context.Context, userID int64, 
 		route,
 	).Scan(&ok)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, errors.New("no permission")
-		}
 		return false, err
 	}
-	if !ok {
-		return false, errors.New("no permission")
+	return ok, nil
+}
+
+func (r *Repo) ListGrantedRoutePaths(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := r.store.db.QueryContext(
+		ctx,
+		`SELECT r.route
+		 FROM permissions p
+		 JOIN routes r ON r.id = p.route_id
+		 WHERE p.user_id = $1
+		 ORDER BY r.route`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
 	}
-	return true, nil
+	defer rows.Close()
+
+	result := make([]string, 0)
+	for rows.Next() {
+		var route string
+		if err := rows.Scan(&route); err != nil {
+			return nil, err
+		}
+		result = append(result, route)
+	}
+	return result, rows.Err()
 }
 
 func (r *Repo) GetUserPermissionsByID(ctx context.Context, userID int64) ([]models.Permission, error) {
@@ -212,6 +254,42 @@ func (r *Repo) AddUserPermission(ctx context.Context, userID, routeID int64) err
 		 ON CONFLICT (user_id, route_id) DO NOTHING`,
 		userID,
 		routeID,
+	)
+	if err != nil {
+		return err
+	}
+	return r.grantLinkedFinanceViews(ctx, userID, routeID)
+}
+
+// grantLinkedFinanceViews: tracking/ombor operatsion ruxsati berilganda pul ko'rinishini ham ochadi.
+func (r *Repo) grantLinkedFinanceViews(ctx context.Context, userID, routeID int64) error {
+	var route string
+	err := r.store.db.QueryRowContext(ctx, `SELECT route FROM routes WHERE id = $1`, routeID).Scan(&route)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var financeRoute string
+	switch route {
+	case "/api/trackings", "/api/trackings/:id":
+		financeRoute = "/api/finance/view-tracking-amounts"
+	case "/api/warehouses/:id/balance",
+		"/api/warehouses/:id/balance/:balanceItemId",
+		"/api/warehouse-transfers",
+		"/api/warehouse-transfers/:id":
+		financeRoute = "/api/finance/view-warehouse-costs"
+	default:
+		return nil
+	}
+
+	_, err = r.store.db.ExecContext(ctx,
+		`INSERT INTO permissions (user_id, route_id)
+		 SELECT $1, r.id FROM routes r WHERE r.route = $2
+		 ON CONFLICT (user_id, route_id) DO NOTHING`,
+		userID, financeRoute,
 	)
 	return err
 }
@@ -289,11 +367,13 @@ func (r *Repo) CreateUser(ctx context.Context, username, password, role string) 
 	}
 	user.CreatedAt = createdAt.Format(time.RFC3339)
 
-	// Admin gets every route; regular users start with no permissions (all false).
+	// Admin gets every route; regular users get profile (hidden, required after login).
 	if strings.EqualFold(role, "admin") {
 		if err := r.GrantAllRoutesToUser(ctx, user.ID); err != nil {
 			return user, err
 		}
+	} else if err := r.GrantProfileRouteToUser(ctx, user.ID); err != nil {
+		return user, err
 	}
 	return user, nil
 }

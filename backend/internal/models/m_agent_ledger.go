@@ -4,6 +4,7 @@ const (
 	AgentLedgerEntryTypeTrackingCharge           = "tracking_charge"
 	AgentLedgerEntryTypeWarehouseExceptionCharge = "warehouse_exception_charge"
 	AgentLedgerEntryTypeTransferCharge           = "transfer_charge"
+	AgentLedgerEntryTypeAgentPayment             = "agent_payment"
 
 	AgentLedgerDirectionPlus  = "plus"
 	AgentLedgerDirectionMinus = "minus"

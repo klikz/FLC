@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
 import {
   createTracking,
   fetchAgents,
@@ -14,7 +15,7 @@ import TruckCapacityMeter from '../components/TruckCapacityMeter'
 import LoadSummaryStrip from '../components/LoadSummaryStrip'
 import ZayavkaMultiPicker from '../components/ZayavkaMultiPicker'
 import { buildPricedCargoLines } from '../utils/cargoPricing'
-import { formatCnyApprox } from '../utils/money'
+import { formatCnyApproxMasked, MONEY_MASK } from '../utils/money'
 
 function getFileExtensionLabel(name) {
   const dot = String(name).lastIndexOf('.')
@@ -28,6 +29,7 @@ function isImageFile(file) {
 
 function TrackingCreatePage() {
   const navigate = useNavigate()
+  const { canViewTrackingAmounts } = useAuth()
   const [zayavkas, setZayavkas] = useState([])
   const [warehouses, setWarehouses] = useState([])
   const [agents, setAgents] = useState([])
@@ -253,17 +255,20 @@ function TrackingCreatePage() {
     if (!form.loading_date || !form.expected_arrival_date || !form.car_number.trim()) {
       return showValidationDialog('Sanalar va fura nomeri to‘ldirilishi shart.')
     }
-    if (form.amount_usd === '' || Number(form.amount_usd) < 0) {
-      return showValidationDialog('Summa to‘g‘ri kiritilmagan.')
+    if (canViewTrackingAmounts) {
+      if (form.amount_usd === '' || Number(form.amount_usd) < 0) {
+        return showValidationDialog('Summa to‘g‘ri kiritilmagan.')
+      }
+      if (!priced.summary.amountMatches) {
+        return showValidationDialog('Umumiy summa va mahsulotlar yig‘indisi mos emas.')
+      }
     }
+
     if (selectedCargoIds.length === 0) {
       return showValidationDialog('Kamida bitta yuk tanlang.')
     }
     if (priced.summary.weightOver) {
       return showValidationDialog('Yuk og‘irligi mashina limitidan oshib ketdi.')
-    }
-    if (!priced.summary.amountMatches) {
-      return showValidationDialog('Umumiy summa va mahsulotlar yig‘indisi mos emas.')
     }
 
     const cargoItemsPayload = selectedCargoIds.map((id) => {
@@ -271,7 +276,7 @@ function TrackingCreatePage() {
       return {
         cargo_item_id: id,
         shipped_quantity: shippedQuantity,
-        amount_usd: Number(amountByCargoId[id] || 0),
+        amount_usd: canViewTrackingAmounts ? Number(amountByCargoId[id] || 0) : 0,
       }
     })
 
@@ -293,8 +298,12 @@ function TrackingCreatePage() {
         loading_date: form.loading_date,
         expected_arrival_date: form.expected_arrival_date,
         car_number: form.car_number.trim(),
-        amount_usd: Number(form.amount_usd),
-        extra_costs_usd: form.extra_costs_usd === '' ? 0 : Number(form.extra_costs_usd),
+        amount_usd: canViewTrackingAmounts ? Number(form.amount_usd) || 0 : 0,
+        extra_costs_usd: canViewTrackingAmounts
+          ? form.extra_costs_usd === ''
+            ? 0
+            : Number(form.extra_costs_usd)
+          : 0,
         usd_cny_rate: Number(truckSettings.usd_cny_rate) || 0,
         cargo_items: cargoItemsPayload,
       }
@@ -397,14 +406,18 @@ function TrackingCreatePage() {
                   name="amount_usd"
                   min="0"
                   step="0.01"
-                  value={form.amount_usd}
+                  value={canViewTrackingAmounts ? form.amount_usd : ''}
                   onChange={handleFormChange}
-                  required
+                  required={canViewTrackingAmounts}
+                  disabled={!canViewTrackingAmounts}
+                  placeholder={canViewTrackingAmounts ? undefined : MONEY_MASK}
                 />
                 <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {form.amount_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
-                    ? `${formatCnyApprox(form.amount_usd, truckSettings.usd_cny_rate)} (kurs ${truckSettings.usd_cny_rate})`
-                    : '\u00a0'}
+                  {canViewTrackingAmounts
+                    ? form.amount_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
+                      ? `${formatCnyApproxMasked(form.amount_usd, truckSettings.usd_cny_rate, true)} (kurs ${truckSettings.usd_cny_rate})`
+                      : '\u00a0'
+                    : "Summa uchun «Pul ko'rinishi: tracking summalari» ruxsati kerak"}
                 </span>
               </label>
               <label>
@@ -414,14 +427,19 @@ function TrackingCreatePage() {
                   name="extra_costs_usd"
                   min="0"
                   step="0.01"
-                  value={form.extra_costs_usd}
+                  value={canViewTrackingAmounts ? form.extra_costs_usd : ''}
                   onChange={handleFormChange}
+                  disabled={!canViewTrackingAmounts}
+                  placeholder={canViewTrackingAmounts ? undefined : MONEY_MASK}
                 />
                 <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  Tan narxga qo&apos;shiladi
-                  {form.extra_costs_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
-                    ? ` · ${formatCnyApprox(form.extra_costs_usd, truckSettings.usd_cny_rate)}`
-                    : ''}
+                  {canViewTrackingAmounts
+                    ? `Tan narxga qo‘shiladi${
+                        form.extra_costs_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
+                          ? ` · ${formatCnyApproxMasked(form.extra_costs_usd, truckSettings.usd_cny_rate, true)}`
+                          : ''
+                      }`
+                    : "Summa uchun «Pul ko'rinishi: tracking summalari» ruxsati kerak"}
                 </span>
               </label>
             </div>
@@ -444,6 +462,7 @@ function TrackingCreatePage() {
               allocatedAmount={priced.summary.allocatedAmount}
               amountMatches={priced.summary.amountMatches}
               showAmount
+              canViewMoney={canViewTrackingAmounts}
               usdCnyRate={truckSettings.usd_cny_rate}
             />
             <TruckCapacityMeter

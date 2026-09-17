@@ -1,4 +1,4 @@
-import { formatCnyApprox, formatUsd } from '../utils/money'
+import { formatCnyApproxMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
 
 function LoadSummaryStrip({
   quantity,
@@ -8,6 +8,7 @@ function LoadSummaryStrip({
   allocatedAmount,
   amountMatches,
   showAmount = false,
+  canViewMoney = true,
   usdCnyRate = 0,
 }) {
   return (
@@ -29,28 +30,35 @@ function LoadSummaryStrip({
           <div className="load-summary-strip__item">
             <span>Summa</span>
             <strong>
-              {formatUsd(amount)}
-              {usdCnyRate > 0 ? (
-                <span className="load-summary-strip__fx"> {formatCnyApprox(amount, usdCnyRate)}</span>
+              {formatUsdMasked(amount, canViewMoney)}
+              {canViewMoney && usdCnyRate > 0 ? (
+                <span className="load-summary-strip__fx">
+                  {' '}
+                  {formatCnyApproxMasked(amount, usdCnyRate, true)}
+                </span>
+              ) : !canViewMoney ? (
+                <span className="load-summary-strip__fx"> {MONEY_MASK}</span>
               ) : null}
             </strong>
           </div>
           <div className="load-summary-strip__item">
             <span>Yig&apos;indi</span>
             <strong>
-              {formatUsd(allocatedAmount)}
-              {usdCnyRate > 0 ? (
+              {formatUsdMasked(allocatedAmount, canViewMoney)}
+              {canViewMoney && usdCnyRate > 0 ? (
                 <span className="load-summary-strip__fx">
                   {' '}
-                  {formatCnyApprox(allocatedAmount, usdCnyRate)}
+                  {formatCnyApproxMasked(allocatedAmount, usdCnyRate, true)}
                 </span>
+              ) : !canViewMoney ? (
+                <span className="load-summary-strip__fx"> {MONEY_MASK}</span>
               ) : null}
             </strong>
           </div>
           <div className="load-summary-strip__item">
             <span>Tekshiruv</span>
-            <strong className={amountMatches ? 'is-ok' : 'is-bad'}>
-              {amountMatches ? 'Mos' : 'Mos emas'}
+            <strong className={canViewMoney ? (amountMatches ? 'is-ok' : 'is-bad') : undefined}>
+              {canViewMoney ? (amountMatches ? 'Mos' : 'Mos emas') : MONEY_MASK}
             </strong>
           </div>
         </>
@@ -60,4 +68,3 @@ function LoadSummaryStrip({
 }
 
 export default LoadSummaryStrip
-

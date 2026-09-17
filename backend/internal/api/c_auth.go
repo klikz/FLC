@@ -2,14 +2,30 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 
 	"logistics-backend/internal/logger"
 	"logistics-backend/internal/models"
 )
+
+func isPasswordTooShort(err error) bool {
+	var ve validator.ValidationErrors
+	if !errors.As(err, &ve) {
+		return false
+	}
+	for _, fe := range ve {
+		if fe.Field() == "Password" && (fe.Tag() == "min" || fe.Tag() == "required") {
+			return fe.Tag() == "min"
+		}
+	}
+	return false
+}
 
 func (s *ServerModel) Login(c *gin.Context) {
 	var request models.LoginRequest
@@ -56,10 +72,23 @@ func (s *ServerModel) Login(c *gin.Context) {
 }
 
 func (s *ServerModel) Profile(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
+	role := s.currentRole(c)
+	userID := c.GetInt64("user_id")
+	finance := gin.H{
+		"view_tracking_amounts": s.canViewTrackingAmounts(c),
+		"view_warehouse_costs":  s.canViewWarehouseCosts(c),
+	}
+	response := gin.H{
 		"username": s.currentUsername(c),
-		"role":     s.currentRole(c),
-	})
+		"role":     role,
+		"finance":  finance,
+	}
+	if role != "admin" && userID > 0 {
+		if routes, err := s.Store.Repo().ListGrantedRoutePaths(c.Request.Context(), userID); err == nil {
+			response["granted_routes"] = routes
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (s *ServerModel) UsersList(c *gin.Context) {
@@ -166,14 +195,23 @@ func (s *ServerModel) UpdateUserRole(c *gin.Context) {
 
 func (s *ServerModel) UpdateUserPassword(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
 
 	var request models.UpdatePasswordRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
+		if isPasswordTooShort(err) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "password too short"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	request.Password = strings.TrimSpace(request.Password)
+	if len(request.Password) < 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password too short"})
 		return
 	}
 

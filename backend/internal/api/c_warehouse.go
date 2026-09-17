@@ -238,9 +238,15 @@ func (s *ServerModel) WarehouseBalanceList(c *gin.Context) {
 		return
 	}
 
+	canView := s.canViewWarehouseCosts(c)
+	if !canView {
+		maskBalanceItemsMoney(items)
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"warehouse": warehouse,
-		"balance":   items,
+		"warehouse":      warehouse,
+		"balance":        items,
+		"can_view_money": canView,
 	})
 }
 
@@ -280,7 +286,25 @@ func (s *ServerModel) WarehouseBalanceItemDetail(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, detail)
+	canView := s.canViewWarehouseCosts(c)
+	if !canView {
+		maskBalanceItemMoney(&detail.BalanceItem)
+		maskCostSummary(&detail.CostSummary)
+		detail.UnitCosts = nil
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"warehouse":      detail.Warehouse,
+		"balance_item":   detail.BalanceItem,
+		"tracking":       detail.Tracking,
+		"kirim_history":  detail.KirimHistory,
+		"exceptions":     detail.Exceptions,
+		"transfers":      detail.Transfers,
+		"chiqim_history": detail.ChiqimHistory,
+		"cost_summary":   detail.CostSummary,
+		"unit_costs":     detail.UnitCosts,
+		"can_view_money": canView,
+	})
 }
 
 func (s *ServerModel) WarehouseRecentKirimList(c *gin.Context) {

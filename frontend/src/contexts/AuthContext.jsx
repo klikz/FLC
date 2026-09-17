@@ -1,8 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { loginRequest, registerUnauthorizedHandler } from '../services/api'
+import { fetchProfile, loginRequest, registerUnauthorizedHandler } from '../services/api'
 
 const AuthContext = createContext(null)
+
+const emptyFinance = {
+  view_tracking_amounts: false,
+  view_warehouse_costs: false,
+}
 
 function readStoredUser() {
   const savedUser = localStorage.getItem('user')
@@ -17,11 +22,43 @@ function readStoredUser() {
   }
 }
 
+function financeFromProfile(profile, role) {
+  if (role === 'admin') {
+    return {
+      view_tracking_amounts: true,
+      view_warehouse_costs: true,
+    }
+  }
+  return {
+    view_tracking_amounts: Boolean(profile?.finance?.view_tracking_amounts),
+    view_warehouse_costs: Boolean(profile?.finance?.view_warehouse_costs),
+  }
+}
+
 export function AuthProvider({ children }) {
   const navigate = useNavigate()
   const isLoggingOutRef = useRef(false)
   const [token, setToken] = useState(() => localStorage.getItem('token'))
   const [user, setUser] = useState(readStoredUser)
+  const [finance, setFinance] = useState(emptyFinance)
+
+  const applyProfile = useCallback(async () => {
+    const profile = await fetchProfile()
+    const nextFinance = financeFromProfile(profile, profile.role || user?.role)
+    setFinance(nextFinance)
+    setUser((current) => {
+      if (!current) return current
+      const next = {
+        ...current,
+        username: profile.username || current.username,
+        role: profile.role || current.role,
+        finance: nextFinance,
+      }
+      localStorage.setItem('user', JSON.stringify(next))
+      return next
+    })
+    return nextFinance
+  }, [user?.role])
 
   const login = useCallback(async (username, password, redirectTo = '/') => {
     const data = await loginRequest(username, password)
@@ -33,6 +70,16 @@ export function AuthProvider({ children }) {
     localStorage.setItem('user', JSON.stringify(data.user))
     setToken(data.token)
     setUser(data.user)
+    try {
+      const profile = await fetchProfile()
+      const nextFinance = financeFromProfile(profile, data.user?.role)
+      setFinance(nextFinance)
+      const nextUser = { ...data.user, finance: nextFinance }
+      localStorage.setItem('user', JSON.stringify(nextUser))
+      setUser(nextUser)
+    } catch {
+      setFinance(data.user?.role === 'admin' ? financeFromProfile(null, 'admin') : emptyFinance)
+    }
     navigate(redirectTo, { replace: true })
   }, [navigate])
 
@@ -42,6 +89,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('user')
     setToken(null)
     setUser(null)
+    setFinance(emptyFinance)
     navigate('/login', { replace: true, state: { fromLogout: true } })
   }, [navigate])
 
@@ -55,6 +103,23 @@ export function AuthProvider({ children }) {
     return () => registerUnauthorizedHandler(null)
   }, [logout])
 
+  useEffect(() => {
+    if (!token) {
+      setFinance(emptyFinance)
+      return
+    }
+    let active = true
+    applyProfile().catch(() => {
+      if (active && user?.role === 'admin') {
+        setFinance(financeFromProfile(null, 'admin'))
+      }
+    })
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token])
+
   const isLoggingOut = useCallback(() => isLoggingOutRef.current, [])
 
   const clearLoggingOut = useCallback(() => {
@@ -63,6 +128,8 @@ export function AuthProvider({ children }) {
 
   const isAdmin = user?.role === 'admin'
   const isAuthenticated = Boolean(token || localStorage.getItem('token'))
+  const canViewTrackingAmounts = isAdmin || finance.view_tracking_amounts
+  const canViewWarehouseCosts = isAdmin || finance.view_warehouse_costs
 
   const value = useMemo(
     () => ({
@@ -70,12 +137,29 @@ export function AuthProvider({ children }) {
       user,
       isAuthenticated,
       isAdmin,
+      finance,
+      canViewTrackingAmounts,
+      canViewWarehouseCosts,
       login,
       logout,
       isLoggingOut,
       clearLoggingOut,
+      refreshProfile: applyProfile,
     }),
-    [token, user, isAuthenticated, isAdmin, login, logout, isLoggingOut, clearLoggingOut],
+    [
+      token,
+      user,
+      isAuthenticated,
+      isAdmin,
+      finance,
+      canViewTrackingAmounts,
+      canViewWarehouseCosts,
+      login,
+      logout,
+      isLoggingOut,
+      clearLoggingOut,
+      applyProfile,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

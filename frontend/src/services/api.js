@@ -58,6 +58,11 @@ export async function loginRequest(username, password) {
   return data
 }
 
+export async function fetchProfile() {
+  const { data } = await api.get('/profile')
+  return data
+}
+
 export async function fetchUsers() {
   const { data } = await api.get('/admin/users')
   return data.users
@@ -324,6 +329,53 @@ export async function fetchAgents(agentType = '') {
 export async function fetchAgentReport(params = {}) {
   const { data } = await api.get('/reports/agents', { params })
   return data
+}
+
+export async function fetchCashMovements(params = {}) {
+  const { scope, ...query } = params
+  const path =
+    scope === 'kirim'
+      ? '/cash-movements/kirim'
+      : scope === 'chiqim'
+        ? '/cash-movements/chiqim'
+        : '/cash-movements'
+  const { data } = await api.get(path, { params: query })
+  return data
+}
+
+export async function fetchCashPayableItems(agentId) {
+  const params = {}
+  if (agentId) params.agent_id = agentId
+  const { data } = await api.get('/cash-movements/payable', { params })
+  return data
+}
+
+export async function fetchCashPayableDetail(params = {}) {
+  const { data } = await api.get('/cash-movements/payable-detail', { params })
+  return data
+}
+
+export async function fetchCashReceiverUnpaid(receiverId) {
+  const params = {}
+  if (receiverId) params.receiver_id = receiverId
+  const { data } = await api.get('/cash-movements/receiver-unpaid', { params })
+  return data
+}
+
+export async function createCashMovement(payload, scope) {
+  const path =
+    scope === 'kirim'
+      ? '/cash-movements/kirim'
+      : scope === 'chiqim'
+        ? '/cash-movements/chiqim'
+        : '/cash-movements'
+  const { data } = await api.post(path, payload)
+  return data
+}
+
+export async function voidCashMovement(id) {
+  const { data } = await api.post(`/cash-movements/${id}/void`)
+  return data.movement
 }
 
 export async function createAgent(payload) {

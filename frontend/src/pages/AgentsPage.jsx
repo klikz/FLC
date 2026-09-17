@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { createAgent, deleteAgent, fetchAgents } from '../services/api'
 
 const AGENT_TYPES = [
@@ -142,6 +143,7 @@ function AgentsPage() {
                 <th>Nomi</th>
                 <th>Ro&apos;yxat</th>
                 <th>Yaratilgan</th>
+                <th>Moliya</th>
                 <th />
               </tr>
             </thead>
@@ -152,6 +154,15 @@ function AgentsPage() {
                   <td>{item.name}</td>
                   <td>{getAgentTypeLabel(item.agent_type)}</td>
                   <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
+                  <td>
+                    <Link to={`/moliya/chiqim?agent_id=${item.id}`} className="table-action-link">
+                      Chiqim
+                    </Link>
+                    {' · '}
+                    <Link to={`/hisobot/agentlar?agent_id=${item.id}`} className="table-action-link">
+                      Hisobot
+                    </Link>
+                  </td>
                   <td>
                     <button
                       type="button"

@@ -39,6 +39,7 @@ type Tracking struct {
 	HasOpenException       bool    `json:"has_open_exception,omitempty"`
 	OpenExceptionCount     int     `json:"open_exception_count,omitempty"`
 	ResolvedExceptionCount int     `json:"resolved_exception_count,omitempty"`
+	ExtraCostsLocked       bool    `json:"extra_costs_locked,omitempty"`
 }
 
 type TrackingCargoItem struct {
@@ -57,6 +58,10 @@ type TrackingCargoItem struct {
 	LoadStatus             string  `json:"load_status,omitempty"`
 	MeasurementUnitID      int64   `json:"measurement_unit_id"`
 	Batch                  string  `json:"batch,omitempty"`
+	ZayavkaID              int64   `json:"zayavka_id,omitempty"`
+	ZayavkaName            string  `json:"zayavka_name,omitempty"`
+	ReceiverID             int64   `json:"receiver_id,omitempty"`
+	ReceiverName           string  `json:"receiver_name,omitempty"`
 	HasOpenException       bool    `json:"has_open_exception,omitempty"`
 	OpenExceptionCodes     string  `json:"open_exception_codes,omitempty"`
 	ResolvedExceptionCount int     `json:"resolved_exception_count,omitempty"`

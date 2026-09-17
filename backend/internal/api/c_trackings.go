@@ -96,12 +96,21 @@ func (s *ServerModel) TrackingDetail(c *gin.Context) {
 		return
 	}
 
+	canView := s.canViewTrackingAmounts(c)
+	if !canView {
+		maskTrackingMoney(&tracking)
+		maskTrackingCargoMoney(cargoItems)
+		unitCosts = nil
+		extraCostEntries = nil
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"tracking":           tracking,
 		"cargo_items":        cargoItems,
 		"unit_costs":         unitCosts,
 		"extra_cost_entries": extraCostEntries,
 		"files":              listTrackingFilesByType(id),
+		"can_view_money":     canView,
 	})
 }
 
@@ -123,6 +132,14 @@ func (s *ServerModel) CreateTracking(c *gin.Context) {
 
 	userID, _ := c.Get("user_id")
 	createdBy, _ := userID.(int64)
+
+	if !s.canViewTrackingAmounts(c) {
+		request.AmountUSD = 0
+		request.ExtraCostsUSD = 0
+		for i := range request.CargoItems {
+			request.CargoItems[i].AmountUSD = 0
+		}
+	}
 
 	tracking, err := s.Store.Repo().CreateTracking(c.Request.Context(), request, createdBy)
 	if err != nil {
@@ -316,6 +333,10 @@ func (s *ServerModel) AddTrackingExtraCost(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
+	if !s.canViewTrackingAmounts(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "no permission to view or edit tracking amounts"})
+		return
+	}
 
 	userID, _ := c.Get("user_id")
 	createdBy, _ := userID.(int64)
@@ -335,6 +356,8 @@ func (s *ServerModel) AddTrackingExtraCost(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid usd_cny_rate"})
 		case store.ErrInvalidTransfer:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid tracking costs"})
+		case store.ErrExtraCostLocked:
+			c.JSON(http.StatusConflict, gin.H{"error": "extra costs locked"})
 		default:
 			s.abortDB(c, err)
 		}

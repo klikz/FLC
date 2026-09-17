@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { fetchWarehouseBalanceItem } from '../services/api'
-import { formatCny, formatUsd } from '../utils/money'
+import { formatCnyMasked, formatUsdMasked } from '../utils/money'
 import {
   getExceptionCodeLabel,
   getExceptionStatusLabel,
@@ -81,6 +81,7 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
   const transfers = data?.transfers || []
   const costSummary = data?.cost_summary || {}
   const unitCosts = data?.unit_costs || []
+  const canViewMoney = data?.can_view_money !== false
 
   return (
     <section className="content-card content-card--fill balans-item-detail-page">
@@ -245,15 +246,15 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
             <div className="bid-cost-summary">
               <div className="bid-cost-summary__item">
                 <span>Umumiy (USD)</span>
-                <strong>{formatUsd(costSummary.total_cost_usd)}</strong>
+                <strong>{formatUsdMasked(costSummary.total_cost_usd, canViewMoney)}</strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>Umumiy (CNY)</span>
-                <strong>{formatCny(costSummary.total_cost_cny)}</strong>
+                <strong>{formatCnyMasked(costSummary.total_cost_cny, canViewMoney)}</strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>O&apos;rtacha donasi</span>
-                <strong>{formatUsd(costSummary.avg_unit_cost_usd)}</strong>
+                <strong>{formatUsdMasked(costSummary.avg_unit_cost_usd, canViewMoney)}</strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>Reja miqdor</span>
@@ -296,9 +297,9 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
                         </td>
                         <td>{row.agent_name || '—'}</td>
                         <td>{row.shipped_quantity}</td>
-                        <td>{formatUsd(row.amount_usd)}</td>
-                        <td>{formatCny(row.amount_cny)}</td>
-                        <td>{formatUsd(row.unit_cost)}</td>
+                        <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
+                        <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
+                        <td>{formatUsdMasked(row.unit_cost, canViewMoney)}</td>
                         <td>{Number(row.weight_kg || 0).toFixed(1)}</td>
                         <td>{Number(row.volume_m3 || 0).toFixed(2)}</td>
                         <td className="data-table__date">{formatDateTime(row.created_at)}</td>

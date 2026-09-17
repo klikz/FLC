@@ -4,7 +4,7 @@ import Modal from '../components/Modal'
 import useSignedUploadUrls from '../hooks/useSignedUploadUrls'
 import { addWarehouseTransferExtraCost, fetchWarehouseTransfer } from '../services/api'
 import { formatDateTime } from '../utils/formatters'
-import { formatCny, formatCnyApprox, formatUsd } from '../utils/money'
+import { formatCnyMasked, formatCnyApproxMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
 
 function isImagePath(path) {
   return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(path))
@@ -57,6 +57,8 @@ function TransferDetailPage() {
   const signedUrls = useSignedUploadUrls(uploadPaths)
 
   const totalCostUsd = Number(transfer?.amount_usd || 0) + Number(transfer?.extra_costs_usd || 0)
+  const canViewMoney = data?.can_view_money !== false
+  const extraCostsLocked = Boolean(transfer?.extra_costs_locked)
   const extraFormValid =
     Number(extraAmount) > 0 && String(extraComment || '').trim().length > 0
 
@@ -68,6 +70,7 @@ function TransferDetailPage() {
   }
 
   const openExtraDialog = () => {
+    if (!canViewMoney || extraCostsLocked) return
     setExtraAmount('')
     setExtraComment('')
     setExtraDialogOpen(true)
@@ -143,35 +146,49 @@ function TransferDetailPage() {
             <div className="bid-cost-summary">
               <div className="bid-cost-summary__item">
                 <span>Summa</span>
-                <strong>{formatUsd(transfer.amount_usd)}</strong>
-                {Number(transfer.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApprox(transfer.amount_usd, transfer.usd_cny_rate)}</small>
+                <strong>{formatUsdMasked(transfer.amount_usd, canViewMoney)}</strong>
+                {canViewMoney && Number(transfer.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApproxMasked(transfer.amount_usd, transfer.usd_cny_rate, true)}</small>
+                ) : !canViewMoney ? (
+                  <small>{MONEY_MASK}</small>
                 ) : null}
               </div>
               <div className="bid-cost-summary__item">
                 <span>Qo&apos;shimcha</span>
-                <strong>{formatUsd(transfer.extra_costs_usd)}</strong>
-                {Number(transfer.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApprox(transfer.extra_costs_usd, transfer.usd_cny_rate)}</small>
+                <strong>{formatUsdMasked(transfer.extra_costs_usd, canViewMoney)}</strong>
+                {canViewMoney && Number(transfer.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApproxMasked(transfer.extra_costs_usd, transfer.usd_cny_rate, true)}</small>
+                ) : !canViewMoney ? (
+                  <small>{MONEY_MASK}</small>
                 ) : null}
               </div>
               <div className="bid-cost-summary__item">
                 <span>Jami</span>
-                <strong>{formatUsd(totalCostUsd)}</strong>
-                {Number(transfer.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApprox(totalCostUsd, transfer.usd_cny_rate)}</small>
+                <strong>{formatUsdMasked(totalCostUsd, canViewMoney)}</strong>
+                {canViewMoney && Number(transfer.usd_cny_rate) > 0 ? (
+                  <small>{formatCnyApproxMasked(totalCostUsd, transfer.usd_cny_rate, true)}</small>
+                ) : !canViewMoney ? (
+                  <small>{MONEY_MASK}</small>
                 ) : null}
               </div>
               <div className="bid-cost-summary__item">
                 <span>Kurs</span>
-                <strong>{transfer.usd_cny_rate || '—'}</strong>
+                <strong>{canViewMoney ? transfer.usd_cny_rate || '—' : MONEY_MASK}</strong>
               </div>
             </div>
 
             <div className="tracking-extra-edit">
-              <button type="button" className="primary-button" onClick={openExtraDialog}>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={openExtraDialog}
+                disabled={!canViewMoney || extraCostsLocked}
+              >
                 Qo&apos;shimcha xarajat qo&apos;shish
               </button>
+              {extraCostsLocked ? (
+                <p className="zayavka-form__hint">Transfer uchun to&apos;lov qilingan</p>
+              ) : null}
             </div>
 
             {extraCostEntries.length > 0 && (
@@ -190,8 +207,8 @@ function TransferDetailPage() {
                     {extraCostEntries.map((row) => (
                       <tr key={row.id}>
                         <td>{formatDateTime(row.created_at)}</td>
-                        <td>{formatUsd(row.amount_usd)}</td>
-                        <td>{formatCny(row.amount_cny)}</td>
+                        <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
+                        <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
                         <td>{row.comment || '—'}</td>
                         <td>
                           {row.created_by_username || (row.created_by ? `#${row.created_by}` : '—')}
@@ -222,9 +239,9 @@ function TransferDetailPage() {
                         <td>{row.cargo_name || `#${row.cargo_item_id}`}</td>
                         <td>{row.agent_name || '—'}</td>
                         <td>{row.shipped_quantity}</td>
-                        <td>{formatUsd(row.amount_usd)}</td>
-                        <td>{formatCny(row.amount_cny)}</td>
-                        <td>{formatUsd(row.unit_cost)}</td>
+                        <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
+                        <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
+                        <td>{formatUsdMasked(row.unit_cost, canViewMoney)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -328,7 +345,7 @@ function TransferDetailPage() {
                 />
                 <span className="zayavka-form__hint zayavka-form__hint--fixed">
                   {extraAmount !== '' && Number(transfer?.usd_cny_rate) > 0
-                    ? formatCnyApprox(extraAmount, transfer.usd_cny_rate)
+                    ? formatCnyApproxMasked(extraAmount, transfer.usd_cny_rate, true)
                     : 'Mahsulot tan narxi qayta hisoblanadi'}
                 </span>
               </label>

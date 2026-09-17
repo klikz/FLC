@@ -173,6 +173,11 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 	item.LoadingDate = loadingDate.Format("2006-01-02")
 	item.ExpectedArrivalDate = formatOptionalDate(expectedArrivalDate)
 	item.CreatedAt = createdAt.Format(time.RFC3339)
+	locked, lockErr := r.sourceHasActiveSettlement(ctx, id, 0)
+	if lockErr != nil {
+		return item, lockErr
+	}
+	item.ExtraCostsLocked = locked
 	return item, nil
 }
 
@@ -201,6 +206,8 @@ func (r *Repo) GetTrackingCargoItems(ctx context.Context, trackingID int64) ([]m
 		        COALESCE(tci.usd_cny_rate, 0),
 		        COALESCE(tci.amount_cny, 0),
 		        c.measurement_unit_id, COALESCE(c.batch, ''),
+		        COALESCE(c.zayavka_id, 0), COALESCE(z.general_name, ''),
+		        COALESCE(z.receiver_id, 0), COALESCE(recv.name, ''),
 		        EXISTS (
 		            SELECT 1
 		            FROM warehouse_exceptions e
@@ -218,6 +225,8 @@ func (r *Repo) GetTrackingCargoItems(ctx context.Context, trackingID int64) ([]m
 		        ), 0)
 		 FROM tracking_cargo_items tci
 		 JOIN zayavka_cargo_items c ON c.id = tci.cargo_item_id
+		 LEFT JOIN zayavkas z ON z.id = c.zayavka_id
+		 LEFT JOIN receivers recv ON recv.id = z.receiver_id
 		 WHERE tci.tracking_id = $1
 		 ORDER BY c.sort_order, c.id`,
 		trackingID,
@@ -246,6 +255,10 @@ func (r *Repo) GetTrackingCargoItems(ctx context.Context, trackingID int64) ([]m
 			&item.AmountCNY,
 			&item.MeasurementUnitID,
 			&item.Batch,
+			&item.ZayavkaID,
+			&item.ZayavkaName,
+			&item.ReceiverID,
+			&item.ReceiverName,
 			&item.HasOpenException,
 			&item.OpenExceptionCodes,
 			&item.ResolvedExceptionCount,
@@ -690,6 +703,13 @@ func (r *Repo) AddTrackingExtraCost(
 	if err != nil {
 		return models.Tracking{}, err
 	}
+	locked, err := r.sourceHasActiveSettlementTx(ctx, tx, trackingID, 0)
+	if err != nil {
+		return models.Tracking{}, err
+	}
+	if locked {
+		return models.Tracking{}, ErrExtraCostLocked
+	}
 	if usdCnyRate <= 0 {
 		usdCnyRate = settings.UsdCnyRate
 	}
@@ -725,6 +745,7 @@ func (r *Repo) AddTrackingExtraCost(
 		zayavkaID,
 		carNumber,
 		settings,
+		createdBy,
 	); err != nil {
 		return models.Tracking{}, err
 	}
@@ -746,6 +767,7 @@ func (r *Repo) reallocateTrackingCostsTx(
 	zayavkaID int64,
 	carNumber string,
 	settings models.ChinaTruckSettings,
+	createdBy int64,
 ) error {
 	rows, err := tx.QueryContext(
 		ctx,
@@ -899,7 +921,7 @@ func (r *Repo) reallocateTrackingCostsTx(
 		 SET amount_usd = $1,
 		     amount_cny = $2,
 		     usd_cny_rate = $3
-		 WHERE tracking_id = $4 AND entry_type = $5`,
+		 WHERE tracking_id = $4 AND entry_type = $5 AND voided_at IS NULL`,
 		chargeUSD,
 		chargeCNY,
 		usdCnyRate,
@@ -921,9 +943,11 @@ func (r *Repo) reallocateTrackingCostsTx(
 			TrackingID: trackingID,
 			ZayavkaID:  zayavkaID,
 			Comment:    carNumber,
+			CreatedBy:  createdBy,
 		}); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }

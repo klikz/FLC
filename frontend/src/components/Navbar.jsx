@@ -15,6 +15,7 @@ function Navbar() {
   const omborRef = useRef(null)
   const toolsRef = useRef(null)
   const reportRef = useRef(null)
+  const moliyaRef = useRef(null)
   const adminRef = useRef(null)
 
   const isTashqiOmborActive =
@@ -67,8 +68,17 @@ function Navbar() {
       const insideOmbor = omborRef.current?.contains(event.target)
       const insideTools = toolsRef.current?.contains(event.target)
       const insideReport = reportRef.current?.contains(event.target)
+      const insideMoliya = moliyaRef.current?.contains(event.target)
       const insideAdmin = adminRef.current?.contains(event.target)
-      if (!insideZayavka && !insideTracking && !insideOmbor && !insideTools && !insideReport && !insideAdmin) {
+      if (
+        !insideZayavka &&
+        !insideTracking &&
+        !insideOmbor &&
+        !insideTools &&
+        !insideReport &&
+        !insideMoliya &&
+        !insideAdmin
+      ) {
         setOpenMenu(null)
         setOpenOmborSubmenu(null)
       }
@@ -355,6 +365,40 @@ function Navbar() {
                   onClick={() => setOpenMenu(null)}
                 >
                   Agentlar
+                </NavLink>
+              </div>
+            )}
+          </div>
+
+          <div className="nav-dropdown" ref={moliyaRef}>
+            <button
+              type="button"
+              className={`nav-dropdown__toggle ${openMenu === 'moliya' ? 'is-open' : ''}`}
+              onClick={() => setOpenMenu((current) => (current === 'moliya' ? null : 'moliya'))}
+            >
+              Moliya
+              <span className="nav-dropdown__arrow" />
+            </button>
+
+            {openMenu === 'moliya' && (
+              <div className="nav-dropdown__menu">
+                <NavLink
+                  to="/moliya/kirim"
+                  className={({ isActive }) =>
+                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
+                  }
+                  onClick={() => setOpenMenu(null)}
+                >
+                  Kirim
+                </NavLink>
+                <NavLink
+                  to="/moliya/chiqim"
+                  className={({ isActive }) =>
+                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
+                  }
+                  onClick={() => setOpenMenu(null)}
+                >
+                  Chiqim
                 </NavLink>
               </div>
             )}

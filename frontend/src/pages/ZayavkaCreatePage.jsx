@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   createReceiver,
+  createRegion,
   createSupplier,
   createZayavka,
   fetchChinaTruckSettings,
@@ -22,7 +23,7 @@ const initialForm = {
   type: '',
   supplier_name: '',
   receiver_name: '',
-  region_id: '',
+  region_name: '',
   cargo_ready_at: '',
   quantity: '',
   weight: '',
@@ -179,6 +180,18 @@ function ZayavkaCreatePage() {
     setReceivers((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
   }
 
+  const ensureRegionExists = async (name) => {
+    const trimmed = name.trim()
+    if (!trimmed) return null
+    const existing = regions.find(
+      (item) => item.name.trim().toLowerCase() === trimmed.toLowerCase(),
+    )
+    if (existing) return existing
+    const created = await createRegion({ name: trimmed })
+    setRegions((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)))
+    return created
+  }
+
   const handleSupplierEnter = async (event) => {
     if (event.key !== 'Enter') return
     event.preventDefault()
@@ -194,6 +207,16 @@ function ZayavkaCreatePage() {
     event.preventDefault()
     try {
       await ensureReceiverExists(form.receiver_name)
+    } catch {
+      // toast
+    }
+  }
+
+  const handleRegionEnter = async (event) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    try {
+      await ensureRegionExists(form.region_name)
     } catch {
       // toast
     }
@@ -249,7 +272,7 @@ function ZayavkaCreatePage() {
     if (!form.general_name.trim()) return showValidationDialog('Umumiy nomi kiritilmagan.')
     if (!form.supplier_name.trim()) return showValidationDialog('Yetkazib beruvchi kiritilmagan.')
     if (!form.receiver_name.trim()) return showValidationDialog('Qabul qiluvchi kiritilmagan.')
-    if (!form.region_id) return showValidationDialog('Ortilish regioni tanlanmagan.')
+    if (!form.region_name.trim()) return showValidationDialog('Ortilish regioni kiritilmagan.')
     if (!form.cargo_ready_at) return showValidationDialog('Yuk tayyor bo‘lish sanasi kiritilmagan.')
 
     const filledCargoRows = cargoItems.filter(isFilledCargoRow)
@@ -282,15 +305,21 @@ function ZayavkaCreatePage() {
     try {
       const supplierName = form.supplier_name.trim()
       const receiverName = form.receiver_name.trim()
+      const regionName = form.region_name.trim()
       await ensureSupplierExists(supplierName)
       await ensureReceiverExists(receiverName)
+      const region = await ensureRegionExists(regionName)
+      if (!region?.id) {
+        showValidationDialog('Ortilish regionini yaratib bo‘lmadi.')
+        return
+      }
 
       const zayavka = await createZayavka({
         general_name: form.general_name.trim(),
         type: form.type,
         supplier_name: supplierName,
         receiver_name: receiverName,
-        region_id: Number(form.region_id),
+        region_id: Number(region.id),
         cargo_ready_at: form.cargo_ready_at,
         quantity: Math.round(cargoTotals.quantity) || Number(form.quantity),
         weight: cargoTotals.weight,
@@ -380,16 +409,19 @@ function ZayavkaCreatePage() {
               </label>
               <label>
                 Ortilish regioni
-                <select name="region_id" value={form.region_id} onChange={handleFormChange} required>
-                  <option value="" disabled>
-                    Tanlang
-                  </option>
+                <input
+                  name="region_name"
+                  list="regions-list"
+                  value={form.region_name}
+                  onChange={handleFormChange}
+                  onKeyDown={(event) => void handleRegionEnter(event)}
+                  required
+                />
+                <datalist id="regions-list">
                   {regions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
+                    <option key={item.id} value={item.name} />
                   ))}
-                </select>
+                </datalist>
               </label>
               <label>
                 Turi

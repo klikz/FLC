@@ -42,21 +42,23 @@ func summarizeAgentLedger(entries []models.AgentLedgerEntry) models.AgentLedgerS
 	return summary
 }
 
-func (r *Repo) createAgentLedgerEntryTx(
+func (r *Repo) insertAgentLedgerEntryTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	entry models.AgentLedgerEntry,
-) error {
+) (int64, error) {
 	if entry.AgentID <= 0 || entry.AmountUSD <= 0 {
-		return nil
+		return 0, nil
 	}
-	_, err := tx.ExecContext(
+	var id int64
+	err := tx.QueryRowContext(
 		ctx,
 		`INSERT INTO agent_ledger_entries (
 			agent_id, entry_type, direction, amount_usd, usd_cny_rate, amount_cny, tracking_id,
 			warehouse_exception_id, warehouse_transfer_id, zayavka_id,
 			comment, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), NULLIF($11, ''), NULLIF($12, 0))`,
+		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), NULLIF($11, ''), NULLIF($12, 0))
+		RETURNING id`,
 		entry.AgentID,
 		entry.EntryType,
 		entry.Direction,
@@ -69,7 +71,16 @@ func (r *Repo) createAgentLedgerEntryTx(
 		entry.ZayavkaID,
 		strings.TrimSpace(entry.Comment),
 		entry.CreatedBy,
-	)
+	).Scan(&id)
+	return id, err
+}
+
+func (r *Repo) createAgentLedgerEntryTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	entry models.AgentLedgerEntry,
+) error {
+	_, err := r.insertAgentLedgerEntryTx(ctx, tx, entry)
 	return err
 }
 
@@ -106,7 +117,7 @@ func (r *Repo) AgentLedgerReport(
 	          LEFT JOIN trackings t ON t.id = e.tracking_id
 	          LEFT JOIN zayavkas z ON z.id = e.zayavka_id
 	          LEFT JOIN users u ON u.id = e.created_by
-	          WHERE 1 = 1`
+	          WHERE e.voided_at IS NULL`
 	args := make([]any, 0, 3)
 	argIndex := 1
 	if filter.AgentID > 0 {

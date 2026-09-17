@@ -42,6 +42,9 @@ const ChinaTransitPage = lazy(() => import('./pages/ChinaTransitPage'))
 const IchkiKirimPage = lazy(() => import('./pages/IchkiKirimPage'))
 const TransferDetailPage = lazy(() => import('./pages/TransferDetailPage'))
 const AgentReportPage = lazy(() => import('./pages/AgentReportPage'))
+const MoliyaKirimPage = lazy(() => import('./pages/MoliyaKirimPage'))
+const MoliyaChiqimPage = lazy(() => import('./pages/MoliyaChiqimPage'))
+const MoliyaChiqimDetailPage = lazy(() => import('./pages/MoliyaChiqimDetailPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
 function App() {
@@ -82,6 +85,10 @@ function App() {
                 <Route path="/tracking/royhat" element={<TrackingListPage />} />
                 <Route path="/tracking/:id" element={<TrackingDetailPage />} />
                 <Route path="/hisobot/agentlar" element={<AgentReportPage />} />
+                <Route path="/moliya" element={<Navigate to="/moliya/kirim" replace />} />
+                <Route path="/moliya/kirim" element={<MoliyaKirimPage />} />
+                <Route path="/moliya/chiqim" element={<MoliyaChiqimPage />} />
+                <Route path="/moliya/chiqim/:kind/:id" element={<MoliyaChiqimDetailPage />} />
                 <Route path="/ombor/kirim-yaratish" element={<KirimCreatePage />} />
                 <Route
                   path="/ombor/kirim-yaratish/:warehouseId/zayavka/:zayavkaId"

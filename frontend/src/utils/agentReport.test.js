@@ -13,6 +13,7 @@ describe('agentReport utils', () => {
     expect(getAgentLedgerEntryTypeLabel('tracking_charge')).toBe('Yuk ortish')
     expect(getAgentLedgerEntryTypeLabel('warehouse_exception_charge')).toBe('Muammo')
     expect(getAgentLedgerEntryTypeLabel('transfer_charge')).toBe('Ichki yuklash')
+    expect(getAgentLedgerEntryTypeLabel('agent_payment')).toBe("To'lov")
   })
 
   it('formats source labels', () => {
@@ -29,6 +30,11 @@ describe('agentReport utils', () => {
         warehouse_transfer_id: 3,
       }),
     ).toBe('Muammo #5')
+    expect(
+      getAgentLedgerSourceLabel({
+        entry_type: 'agent_payment',
+      }),
+    ).toBe("Moliya to'lovi")
   })
 
   it('builds source detail links', () => {
@@ -38,6 +44,12 @@ describe('agentReport utils', () => {
         tracking_id: 12,
       }),
     ).toBe('/tracking/12')
+    expect(
+      getAgentLedgerSourceHref({
+        entry_type: 'agent_payment',
+        tracking_id: 15,
+      }),
+    ).toBe('/tracking/15')
     expect(
       getAgentLedgerSourceHref({
         entry_type: 'warehouse_exception_charge',

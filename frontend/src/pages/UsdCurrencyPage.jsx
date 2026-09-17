@@ -113,7 +113,7 @@ function UsdCurrencyPage() {
 
           <div className="zayavka-form__section">
             <h2 className="section-subtitle">Tekshirish kalkulyatori</h2>
-            <div className="zayavka-form__main-grid">
+            <div className="zayavka-form__main-grid usd-check-grid">
               <label>
                 USD ($)
                 <input
@@ -124,9 +124,9 @@ function UsdCurrencyPage() {
                   onChange={(event) => setCheckUsd(event.target.value)}
                   placeholder="100"
                 />
-                {preview.fromUsd != null ? (
-                  <span className="zayavka-form__hint">{formatCny(preview.fromUsd)}</span>
-                ) : null}
+                <span className="zayavka-form__hint zayavka-form__hint--fixed">
+                  {preview.fromUsd != null ? formatCny(preview.fromUsd) : '\u00a0'}
+                </span>
               </label>
               <label>
                 CNY (¥)
@@ -138,9 +138,9 @@ function UsdCurrencyPage() {
                   onChange={(event) => setCheckCny(event.target.value)}
                   placeholder="720"
                 />
-                {preview.fromCny != null ? (
-                  <span className="zayavka-form__hint">{formatUsd(preview.fromCny)}</span>
-                ) : null}
+                <span className="zayavka-form__hint zayavka-form__hint--fixed">
+                  {preview.fromCny != null ? formatUsd(preview.fromCny) : '\u00a0'}
+                </span>
               </label>
             </div>
             <p className="zayavka-form__hint">

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 
 function Modal({
   open,
@@ -8,23 +9,45 @@ function Modal({
   closeDisabled = false,
   className = '',
   showCloseButton = true,
+  showTitle = false,
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+  const closeDisabledRef = useRef(closeDisabled)
+  const wasOpenRef = useRef(false)
+
+  onCloseRef.current = onClose
+  closeDisabledRef.current = closeDisabled
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open) {
+      wasOpenRef.current = false
+      return undefined
+    }
 
     const previousFocus = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
     const dialog = dialogRef.current
-    const focusTarget = dialog?.querySelector(
-      'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-    )
-    ;(focusTarget || dialog)?.focus()
+    const justOpened = !wasOpenRef.current
+    wasOpenRef.current = true
+
+    if (justOpened) {
+      const focusTarget =
+        dialog?.querySelector(
+          'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+        ) ||
+        dialog?.querySelector(
+          'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+        )
+      ;(focusTarget || dialog)?.focus()
+    }
 
     function handleKeyDown(event) {
-      if (event.key === 'Escape' && !closeDisabled) {
-        onClose()
+      if (event.key === 'Escape' && !closeDisabledRef.current) {
+        onCloseRef.current()
         return
       }
 
@@ -49,14 +72,17 @@ function Modal({
 
     document.addEventListener('keydown', handleKeyDown)
     return () => {
+      document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleKeyDown)
-      previousFocus?.focus?.()
+      if (!open) {
+        previousFocus?.focus?.()
+      }
     }
-  }, [open, closeDisabled, onClose])
+  }, [open])
 
   if (!open) return null
 
-  return (
+  return createPortal(
     <div
       className="zayavka-preview-modal"
       onMouseDown={(event) => {
@@ -71,7 +97,7 @@ function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <h2 id={titleId} className="visually-hidden">
+        <h2 id={titleId} className={showTitle ? 'zayavka-preview-modal__title' : 'visually-hidden'}>
           {title}
         </h2>
         {showCloseButton && (
@@ -86,7 +112,8 @@ function Modal({
         )}
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

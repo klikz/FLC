@@ -49,9 +49,15 @@ func (u *Utils) CheckRole() gin.HandlerFunc {
 			return
 		}
 
-		ok, err := u.Store.Repo().EnsureRouteAndCheckPermission(c.Request.Context(), userID, c.FullPath())
+		route := c.FullPath()
+		// Profil har bir autentifikatsiyalangan foydalanuvchi uchun ochiq (UI da yashirin).
+		if route == "/api/profile" {
+			c.Next()
+			return
+		}
+
+		ok, err := u.Store.Repo().EnsureRouteAndCheckPermission(c.Request.Context(), userID, route)
 		if err != nil || !ok {
-			route := c.FullPath()
 			comment, _ := u.Store.Repo().GetRouteComment(c.Request.Context(), route)
 			if comment == "" {
 				comment = route

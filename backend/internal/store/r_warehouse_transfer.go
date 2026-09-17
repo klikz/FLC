@@ -495,6 +495,11 @@ func (r *Repo) GetWarehouseTransferByID(ctx context.Context, id int64) (models.W
 		return item, err
 	}
 	item.Lines = lines
+	locked, lockErr := r.sourceHasActiveSettlement(ctx, 0, id)
+	if lockErr != nil {
+		return item, lockErr
+	}
+	item.ExtraCostsLocked = locked
 	return item, nil
 }
 
@@ -583,6 +588,13 @@ func (r *Repo) AddWarehouseTransferExtraCost(
 	).Scan(&freightUSD, &oldExtraUSD, &usdCnyRate, &maxWeightKg, &maxVolumeM3, &agentID, &carNumber)
 	if err != nil {
 		return models.WarehouseTransfer{}, err
+	}
+	locked, err := r.sourceHasActiveSettlementTx(ctx, tx, 0, transferID)
+	if err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	if locked {
+		return models.WarehouseTransfer{}, ErrExtraCostLocked
 	}
 	if usdCnyRate <= 0 {
 		usdCnyRate = settings.UsdCnyRate
@@ -826,6 +838,7 @@ func (r *Repo) listTransferLines(ctx context.Context, transferID int64) ([]model
 		ctx,
 		`SELECT tl.id, tl.transfer_id, tl.balance_item_id, tl.cargo_item_id, tl.zayavka_id,
 		        COALESCE(z.general_name, ''),
+		        COALESCE(z.receiver_id, 0), COALESCE(recv.name, ''),
 		        COALESCE(c.name, b.name, ''),
 		        COALESCE(c.model, b.model, ''),
 		        COALESCE(mu.short_name, mu.name, ''),
@@ -835,6 +848,7 @@ func (r *Repo) listTransferLines(ctx context.Context, transferID int64) ([]model
 		        tl.is_complete
 		 FROM warehouse_transfer_lines tl
 		 LEFT JOIN zayavkas z ON z.id = tl.zayavka_id
+		 LEFT JOIN receivers recv ON recv.id = z.receiver_id
 		 LEFT JOIN zayavka_cargo_items c ON c.id = tl.cargo_item_id
 		 LEFT JOIN warehouse_balance_items b ON b.id = tl.balance_item_id
 		 LEFT JOIN measurement_units mu ON mu.id = COALESCE(c.measurement_unit_id, b.measurement_unit_id)
@@ -857,6 +871,8 @@ func (r *Repo) listTransferLines(ctx context.Context, transferID int64) ([]model
 			&item.CargoItemID,
 			&item.ZayavkaID,
 			&item.ZayavkaName,
+			&item.ReceiverID,
+			&item.ReceiverName,
 			&item.Name,
 			&item.Model,
 			&item.MeasurementUnit,

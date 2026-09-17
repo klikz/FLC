@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
 import {
   acceptWarehouseTransferKirim,
   fetchChinaTruckSettings,
@@ -7,11 +8,12 @@ import {
   fetchWarehouses,
 } from '../services/api'
 import { buildKirimAcceptPayload, validateKirimAcceptPayload } from '../utils/kirimAccept'
-import { formatCnyApprox } from '../utils/money'
+import { formatCnyApproxMasked, MONEY_MASK } from '../utils/money'
 import { EXCEPTION_CODES } from '../utils/warehouseExceptions'
 
 function IchkiKirimPage() {
   const [searchParams] = useSearchParams()
+  const { canViewWarehouseCosts } = useAuth()
   const [warehouses, setWarehouses] = useState([])
   const [warehouseId, setWarehouseId] = useState(searchParams.get('warehouse_id') || '')
   const [transfers, setTransfers] = useState([])
@@ -130,7 +132,12 @@ function IchkiKirimPage() {
     if (!acceptDialog || !selectedTransfer) return
     const { line } = acceptDialog
     const payload = buildKirimAcceptPayload(acceptDialog)
-    const validationError = validateKirimAcceptPayload(payload)
+    if (!canViewWarehouseCosts) {
+      payload.amount_usd = 0
+    }
+    const validationError = canViewWarehouseCosts
+      ? validateKirimAcceptPayload(payload)
+      : ''
     if (validationError) {
       setAcceptValidationError(validationError)
       return
@@ -375,18 +382,24 @@ function IchkiKirimPage() {
                       type="number"
                       min="0"
                       step="any"
-                      value={acceptDialog.amount_usd}
+                      value={canViewWarehouseCosts ? acceptDialog.amount_usd : ''}
                       onChange={(e) => updateField('amount_usd', e.target.value)}
-                      required
+                      required={canViewWarehouseCosts}
+                      disabled={!canViewWarehouseCosts}
+                      placeholder={canViewWarehouseCosts ? undefined : MONEY_MASK}
                     />
-                    {acceptDialog.amount_usd !== '' &&
+                    {canViewWarehouseCosts &&
+                    acceptDialog.amount_usd !== '' &&
                     Number(acceptDialog.usd_cny_rate || usdCnyRate) > 0 ? (
                       <span className="zayavka-form__hint">
-                        {formatCnyApprox(
+                        {formatCnyApproxMasked(
                           acceptDialog.amount_usd,
                           acceptDialog.usd_cny_rate || usdCnyRate,
+                          true,
                         )}
                       </span>
+                    ) : !canViewWarehouseCosts ? (
+                      <span className="zayavka-form__hint">{MONEY_MASK}</span>
                     ) : null}
                   </label>
                   <label>

@@ -70,6 +70,14 @@ func (s *ServerModel) CreateWarehouseTransfer(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	createdBy, _ := userID.(int64)
 
+	if !s.canViewWarehouseCosts(c) {
+		request.AmountUSD = 0
+		request.ExtraCostsUSD = 0
+		for i := range request.Lines {
+			request.Lines[i].AmountUSD = 0
+		}
+	}
+
 	transfer, err := s.Store.Repo().CreateWarehouseTransfer(c.Request.Context(), request, createdBy)
 	if err != nil {
 		switch err {
@@ -132,11 +140,19 @@ func (s *ServerModel) WarehouseTransferDetail(c *gin.Context) {
 		return
 	}
 
+	canView := s.canViewWarehouseCosts(c)
+	if !canView {
+		maskTransferMoney(&transfer)
+		extraCostEntries = nil
+		unitCosts = nil
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"transfer":           transfer,
 		"extra_cost_entries": extraCostEntries,
 		"unit_costs":         unitCosts,
 		"files":              listTransferFilesByType(id),
+		"can_view_money":     canView,
 	})
 }
 
@@ -155,6 +171,10 @@ func (s *ServerModel) AddWarehouseTransferExtraCost(c *gin.Context) {
 	request.Comment = strings.TrimSpace(request.Comment)
 	if request.AmountUSD <= 0 || request.Comment == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	if !s.canViewWarehouseCosts(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "no permission to view or edit warehouse costs"})
 		return
 	}
 
@@ -176,6 +196,8 @@ func (s *ServerModel) AddWarehouseTransferExtraCost(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid usd_cny_rate"})
 		case store.ErrInvalidTransfer:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid transfer costs"})
+		case store.ErrExtraCostLocked:
+			c.JSON(http.StatusConflict, gin.H{"error": "extra costs locked"})
 		default:
 			s.abortDB(c, err)
 		}

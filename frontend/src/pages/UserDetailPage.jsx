@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
@@ -11,6 +11,7 @@ import {
 } from '../services/api'
 import { roleOptions } from '../utils/labels'
 import { formatDateTime, getRequestErrorState } from '../utils/formatters'
+import { groupPermissions } from '../utils/permissionGroups'
 import ConfirmDialog from '../components/ConfirmDialog'
 
 function UserDetailPage() {
@@ -28,6 +29,8 @@ function UserDetailPage() {
   const [passwordForm, setPasswordForm] = useState({ password: '', confirm: '' })
   const [savingPassword, setSavingPassword] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+
+  const permissionGroups = useMemo(() => groupPermissions(permissions), [permissions])
 
   useEffect(() => {
     let active = true
@@ -101,11 +104,15 @@ function UserDetailPage() {
       showError('Parollar mos kelmaydi')
       return
     }
+    if (passwordForm.password.trim().length < 8) {
+      showError("Parol kamida 8 ta belgidan iborat bo'lishi kerak")
+      return
+    }
 
     setSavingPassword(true)
 
     try {
-      await updateUserPassword(id, passwordForm.password)
+      await updateUserPassword(id, passwordForm.password.trim())
       setPasswordForm({ password: '', confirm: '' })
     } catch {
       // toast interceptor shows backend error
@@ -128,6 +135,15 @@ function UserDetailPage() {
       // toast interceptor shows backend error
     } finally {
       setUpdatingRouteId(null)
+    }
+  }
+
+  const handleGroupToggle = async (groupPermissionsList, enable) => {
+    const targets = groupPermissionsList.filter((item) => Boolean(item.is_flag) !== enable)
+    for (const item of targets) {
+      // sequential to avoid racing updates on same user
+      // eslint-disable-next-line no-await-in-loop
+      await handlePermissionToggle(item.id, enable)
     }
   }
 
@@ -190,7 +206,7 @@ function UserDetailPage() {
 
             <form className="password-section password-section--panel" onSubmit={handlePasswordSubmit}>
               <h2>Parolni yangilash</h2>
-              <p>Foydalanuvchi uchun yangi parol o&apos;rnating</p>
+              <p>Foydalanuvchi uchun yangi parol o&apos;rnating (kamida 8 belgi)</p>
 
               <div className="create-user-form__grid create-user-form__grid--stacked">
                 <label>
@@ -200,7 +216,9 @@ function UserDetailPage() {
                     type="password"
                     value={passwordForm.password}
                     onChange={handlePasswordChange}
-                    placeholder="Yangi parolni kiriting"
+                    placeholder="Kamida 8 belgi"
+                    minLength={8}
+                    autoComplete="new-password"
                     required
                   />
                 </label>
@@ -213,6 +231,8 @@ function UserDetailPage() {
                     value={passwordForm.confirm}
                     onChange={handlePasswordChange}
                     placeholder="Parolni qayta kiriting"
+                    minLength={8}
+                    autoComplete="new-password"
                     required
                   />
                 </label>
@@ -239,61 +259,57 @@ function UserDetailPage() {
             <div className="user-detail-page__permissions">
               <div className="permissions-section permissions-section--fill">
                 <h2>Route ruxsatlari</h2>
-                <p>Foydalanuvchi uchun har bir API route bo&apos;yicha ruxsatni boshqaring</p>
+                <p>Bloklar bo&apos;yicha ruxsatlarni checkbox orqali boshqaring</p>
 
-                <div className="table-wrap table-wrap--fill">
-                  <table className="data-table data-table--users data-table--permissions">
-                    <thead>
-                      <tr>
-                        <th>Route</th>
-                        <th>Tavsif</th>
-                        <th>Ruxsat</th>
-                        <th>Amal</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {permissions.map((permission) => (
-                        <tr key={permission.id}>
-                          <td>
-                            <code className="route-code">{permission.route}</code>
-                          </td>
-                          <td className="route-comment">{permission.comment}</td>
-                          <td>
-                            <span
-                              className={`permission-badge ${
-                                permission.is_flag
-                                  ? 'permission-badge--allowed'
-                                  : 'permission-badge--denied'
-                              }`}
-                            >
-                              {permission.is_flag ? 'Ruxsat berilgan' : 'Ruxsat yo\'q'}
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className={
-                                permission.is_flag ? 'ghost-button' : 'primary-button'
-                              }
-                              disabled={updatingRouteId === permission.id}
-                              onClick={() =>
-                                handlePermissionToggle(
-                                  permission.id,
-                                  !permission.is_flag,
-                                )
-                              }
-                            >
-                              {updatingRouteId === permission.id
-                                ? 'Saqlanmoqda...'
-                                : permission.is_flag
-                                  ? 'Ruxsatni olish'
-                                  : 'Ruxsat berish'}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="permission-groups">
+                  {permissionGroups.map((group) => {
+                    const allEnabled = group.permissions.every((item) => item.is_flag)
+                    const someEnabled = group.permissions.some((item) => item.is_flag)
+                    return (
+                      <section key={group.key} className="permission-group">
+                        <header className="permission-group__header">
+                          <label className="permission-group__title">
+                            <input
+                              type="checkbox"
+                              checked={allEnabled}
+                              ref={(el) => {
+                                if (el) el.indeterminate = !allEnabled && someEnabled
+                              }}
+                              disabled={updatingRouteId !== null}
+                              onChange={() => handleGroupToggle(group.permissions, !allEnabled)}
+                            />
+                            <span>{group.title}</span>
+                          </label>
+                          <span className="permission-group__count">
+                            {group.permissions.filter((item) => item.is_flag).length}/
+                            {group.permissions.length}
+                          </span>
+                        </header>
+                        <ul className="permission-group__list">
+                          {group.permissions.map((permission) => (
+                            <li key={permission.id} className="permission-group__item">
+                              <label>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(permission.is_flag)}
+                                  disabled={updatingRouteId === permission.id}
+                                  onChange={() =>
+                                    handlePermissionToggle(permission.id, !permission.is_flag)
+                                  }
+                                />
+                                <span className="permission-group__label">
+                                  <span className="permission-group__comment">
+                                    {permission.comment || permission.route}
+                                  </span>
+                                  <code className="permission-group__route">{permission.route}</code>
+                                </span>
+                              </label>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )
+                  })}
                 </div>
               </div>
             </div>

@@ -36,6 +36,8 @@ type WarehouseTransferLine struct {
 	CargoItemID       int64   `json:"cargo_item_id"`
 	ZayavkaID         int64   `json:"zayavka_id"`
 	ZayavkaName       string  `json:"zayavka_name,omitempty"`
+	ReceiverID        int64   `json:"receiver_id,omitempty"`
+	ReceiverName      string  `json:"receiver_name,omitempty"`
 	Name              string  `json:"name"`
 	Model             string  `json:"model,omitempty"`
 	MeasurementUnit   string  `json:"measurement_unit,omitempty"`
@@ -74,6 +76,7 @@ type WarehouseTransfer struct {
 	Status              string                  `json:"status"`
 	CreatedBy           int64                   `json:"created_by,omitempty"`
 	CreatedAt           string                  `json:"created_at,omitempty"`
+	ExtraCostsLocked    bool                    `json:"extra_costs_locked,omitempty"`
 	Lines               []WarehouseTransferLine `json:"lines,omitempty"`
 }
 

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
-import { createReceiver, deleteReceiver, fetchReceivers } from '../services/api'
+import { Link } from 'react-router-dom'
+import { createReceiver, deleteReceiver, fetchCashReceiverUnpaid, fetchReceivers } from '../services/api'
+import { formatMoneyWithCny } from '../utils/agentReport'
 
 function ReceiversPage() {
   const [items, setItems] = useState([])
+  const [parties, setParties] = useState({})
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [showForm, setShowForm] = useState(false)
@@ -13,13 +16,22 @@ function ReceiversPage() {
     let active = true
     async function init() {
       try {
-        const data = await fetchReceivers()
+        const [data, unpaid] = await Promise.all([
+          fetchReceivers(),
+          fetchCashReceiverUnpaid().catch(() => ({ parties: [] })),
+        ])
         if (active) {
           setItems(data)
+          const map = {}
+          for (const party of unpaid.parties || []) {
+            map[party.id] = party
+          }
+          setParties(map)
         }
       } catch {
         if (active) {
           setItems([])
+          setParties({})
         }
       } finally {
         if (active) {
@@ -111,15 +123,31 @@ function ReceiversPage() {
               <tr>
                 <th>ID</th>
                 <th>Nomi</th>
+                <th>Balans</th>
+                <th>Oldindan</th>
+                <th>Qarz</th>
                 <th>Yaratilgan</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
+              {items.map((item) => {
+                const money = parties[item.id]
+                return (
                 <tr key={item.id}>
                   <td className="data-table__id">{item.id}</td>
-                  <td>{item.name}</td>
+                  <td>
+                    <Link to={`/moliya/kirim?receiver_id=${item.id}`} className="table-action-link">
+                      {item.name}
+                    </Link>
+                  </td>
+                  <td className={money?.balance_usd < 0 ? 'moliya-unpaid__remaining--neg' : undefined}>
+                    {formatMoneyWithCny(money?.balance_usd || 0, money?.balance_cny || 0)}
+                  </td>
+                  <td>{formatMoneyWithCny(money?.advance_usd || 0, money?.advance_cny || 0)}</td>
+                  <td className={money?.debt_usd > 0 ? 'moliya-unpaid__remaining--neg' : undefined}>
+                    {formatMoneyWithCny(money?.debt_usd || 0, money?.debt_cny || 0)}
+                  </td>
                   <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
                   <td>
                     <button
@@ -132,7 +160,8 @@ function ReceiversPage() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

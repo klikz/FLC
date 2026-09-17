@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Modal from '../components/Modal'
 import { fetchAgentReport, fetchWarehouseExceptions } from '../services/api'
 import { formatDateTime } from '../utils/formatters'
@@ -22,8 +22,9 @@ function AgentReportPage() {
     balance_cny: 0,
   })
   const [loading, setLoading] = useState(true)
+  const [searchParams] = useSearchParams()
   const [filters, setFilters] = useState({
-    agent_id: '',
+    agent_id: searchParams.get('agent_id') || '',
     from: '',
     to: '',
   })

@@ -6,6 +6,10 @@ export function getAgentLedgerEntryTypeLabel(entryType) {
       return 'Ichki yuklash'
     case 'warehouse_exception_charge':
       return 'Muammo'
+    case 'agent_payment':
+      return "To'lov"
+    case 'agent_advance_settlement':
+      return "Oldindan hisobga"
     default:
       return entryType || '-'
   }
@@ -21,6 +25,15 @@ export function getAgentLedgerSourceLabel(entry) {
   if (entry.entry_type === 'warehouse_exception_charge' && entry.warehouse_exception_id) {
     return `Muammo #${entry.warehouse_exception_id}`
   }
+  if (entry.entry_type === 'agent_payment') {
+    if (entry.tracking_id) {
+      return `Tracking #${entry.tracking_id}`
+    }
+    if (entry.warehouse_transfer_id) {
+      return `Transfer #${entry.warehouse_transfer_id}`
+    }
+    return "Moliya to'lovi"
+  }
   if (entry.warehouse_transfer_id) {
     return `Transfer #${entry.warehouse_transfer_id}`
   }
@@ -28,7 +41,10 @@ export function getAgentLedgerSourceLabel(entry) {
 }
 
 export function getAgentLedgerSourceHref(entry) {
-  if (entry.entry_type === 'tracking_charge' && entry.tracking_id) {
+  if (
+    (entry.entry_type === 'tracking_charge' || entry.entry_type === 'agent_payment') &&
+    entry.tracking_id
+  ) {
     return `/tracking/${entry.tracking_id}`
   }
   if (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
 import {
   fetchWarehouseKirimTransactions,
   fetchWarehouses,
@@ -13,6 +14,7 @@ import {
   getExceptionStatusLabel,
 } from '../utils/warehouseExceptions'
 import { formatMoneyWithCny } from '../utils/agentReport'
+import { MONEY_MASK } from '../utils/money'
 
 function downloadCsv(filename, rows) {
   const content = rows.map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -27,6 +29,7 @@ function downloadCsv(filename, rows) {
 
 function WarehouseExceptionsPage({ warehouseType = 'tashqi' }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { canViewWarehouseCosts } = useAuth()
   const [warehouses, setWarehouses] = useState([])
   const [warehouseId, setWarehouseId] = useState(searchParams.get('warehouse_id') || '')
   const [exceptions, setExceptions] = useState([])
@@ -423,11 +426,13 @@ function WarehouseExceptionsPage({ warehouseType = 'tashqi' }) {
                 <div className="resolve-dialog__stat">
                   <span className="resolve-dialog__stat-label">Summa</span>
                   <strong>
-                    {formatMoneyWithCny(
-                      resolveDialog.item?.amount_usd,
-                      resolveDialog.item?.amount_cny,
-                      resolveDialog.item?.usd_cny_rate,
-                    )}
+                    {canViewWarehouseCosts
+                      ? formatMoneyWithCny(
+                          resolveDialog.item?.amount_usd,
+                          resolveDialog.item?.amount_cny,
+                          resolveDialog.item?.usd_cny_rate,
+                        )
+                      : MONEY_MASK}
                   </strong>
                 </div>
               </div>

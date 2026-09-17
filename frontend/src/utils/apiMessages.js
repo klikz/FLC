@@ -1,9 +1,10 @@
-const errorMessages = {
+  const errorMessages = {
   'invalid payload': 'Noto\'g\'ri ma\'lumot yuborildi',
   'invalid credentials': 'Login yoki parol noto\'g\'ri',
   'database error': 'Ma\'lumotlar bazasi xatosi',
   'user not found': 'Foydalanuvchi topilmadi',
   'username already exists': 'Bu foydalanuvchi nomi allaqachon mavjud',
+  'password too short': 'Parol kamida 8 ta belgidan iborat bo\'lishi kerak',
   'cannot delete yourself': 'O\'zingizni o\'chirib bo\'lmaydi',
   'admin access required': 'Administrator huquqi talab qilinadi',
   'missing auth header': 'Avtorizatsiya talab qilinadi',
@@ -50,11 +51,16 @@ const errorMessages = {
   'weight capacity exceeded': 'Yuk og\'irligi mashina limitidan oshib ketdi',
   'amount mismatch': 'Umumiy summa va mahsulotlar yig\'indisi mos emas',
   'invalid usd_cny_rate': 'USD/CNY kursi noto\'g\'ri',
+  'extra costs locked': "To'lov qilingan, qo'shimcha xarajat qo'shib bo'lmaydi",
+  'cash movement not found': 'Moliya harakati topilmadi',
+  'cash movement already voided': 'Bu harakat allaqachon bekor qilingan',
+  'cash movement void window expired': 'Bekor qilish muddati tugagan (2 daqiqa)',
   'invalid file type': 'Fayl turi noto\'g\'ri',
 }
 
 const successMessages = {
   'password updated': 'Parol muvaffaqiyatli yangilandi',
+  'password too short': 'Parol kamida 8 ta belgidan iborat bo\'lishi kerak',
   'user deleted': 'Foydalanuvchi muvaffaqiyatli o\'chirildi',
 }
 
