@@ -47,6 +47,14 @@ func parseCashFilter(c *gin.Context) (store.CashMovementFilter, bool) {
 		}
 		filter.AgentID = agentID
 	}
+	if warehouseIDRaw := strings.TrimSpace(c.Query("warehouse_id")); warehouseIDRaw != "" {
+		warehouseID, err := strconv.ParseInt(warehouseIDRaw, 10, 64)
+		if err != nil || warehouseID <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+			return filter, false
+		}
+		filter.WarehouseID = warehouseID
+	}
 	return filter, true
 }
 
@@ -76,7 +84,9 @@ func isKirimCashKind(kind string) bool {
 	case models.CashKindReceiverIn,
 		models.CashKindReceiverAdvanceIn,
 		models.CashKindReceiverTrackingIn,
-		models.CashKindReceiverAdvanceApply:
+		models.CashKindReceiverAdvanceApply,
+		models.CashKindWarehousePaymentOut, // mijoz sahifasidan ombor to'lovi
+		models.CashKindAgentPaymentOut:     // mijoz sahifasidan agent to'lovi
 		return true
 	default:
 		return false
@@ -91,6 +101,16 @@ func isChiqimCashKind(kind string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func isOmborCashKind(kind string) bool {
+	return kind == models.CashKindWarehousePaymentOut
+}
+
+func defaultOmborKinds(filter *store.CashMovementFilter) {
+	if filter.Kind == "" && len(filter.Kinds) == 0 {
+		filter.Kinds = []string{models.CashKindWarehousePaymentOut}
 	}
 }
 
@@ -130,6 +150,43 @@ func (s *ServerModel) CashMovementsChiqimList(c *gin.Context) {
 	response, err := s.Store.Repo().ListCashMovements(c.Request.Context(), filter)
 	if err != nil {
 		s.abortDB(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+func (s *ServerModel) CashMovementsOmborList(c *gin.Context) {
+	filter, ok := parseCashFilter(c)
+	if !ok {
+		return
+	}
+	defaultOmborKinds(&filter)
+	response, err := s.Store.Repo().ListCashMovements(c.Request.Context(), filter)
+	if err != nil {
+		s.abortDB(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+func (s *ServerModel) CashWarehousePayableItems(c *gin.Context) {
+	var warehouseID int64
+	if raw := strings.TrimSpace(c.Query("warehouse_id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+			return
+		}
+		warehouseID = parsed
+	}
+	response, err := s.Store.Repo().ListCashWarehousePayableItems(c.Request.Context(), warehouseID)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrInvalidCashMovement):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cash movement"})
+		default:
+			s.abortDB(c, err)
+		}
 		return
 	}
 	c.JSON(http.StatusOK, response)
@@ -201,6 +258,36 @@ func (s *ServerModel) CashPayableDetail(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+func (s *ServerModel) CashWarehousePayableDetail(c *gin.Context) {
+	kind := strings.TrimSpace(c.Query("kind"))
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Query("id")), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	var warehouseID int64
+	if raw := strings.TrimSpace(c.Query("warehouse_id")); raw != "" {
+		warehouseID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || warehouseID <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+			return
+		}
+	}
+	response, err := s.Store.Repo().GetCashWarehousePayableDetail(c.Request.Context(), kind, id, warehouseID)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrInvalidCashMovement):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cash movement"})
+		case errors.Is(err, store.ErrCashMovementNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "payable not found"})
+		default:
+			s.abortDB(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, response)
+}
+
 func (s *ServerModel) CashReceiverUnpaidItems(c *gin.Context) {
 	var receiverID int64
 	if receiverIDRaw := strings.TrimSpace(c.Query("receiver_id")); receiverIDRaw != "" {
@@ -230,7 +317,7 @@ func (s *ServerModel) createCashMovementScoped(
 ) {
 	var request models.CreateCashMovementRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		s.abortClient(c, http.StatusBadRequest, "invalid payload")
 		return
 	}
 	kind := strings.TrimSpace(request.Kind)
@@ -248,7 +335,7 @@ func (s *ServerModel) createCashMovementScoped(
 		request.Kind = kind
 	}
 	if kind == "" || !allowKind(kind) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cash movement kind for this endpoint"})
+		s.abortClient(c, http.StatusBadRequest, "invalid cash movement kind for this endpoint")
 		return
 	}
 	userID, _ := c.Get("user_id")
@@ -257,9 +344,9 @@ func (s *ServerModel) createCashMovementScoped(
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidCashMovement):
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cash movement"})
+			s.abortClient(c, http.StatusBadRequest, "invalid cash movement")
 		case errors.Is(err, store.ErrInvalidFxRate):
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid usd_cny_rate"})
+			s.abortClient(c, http.StatusBadRequest, "invalid usd_cny_rate")
 		default:
 			s.abortDB(c, err)
 		}
@@ -284,10 +371,14 @@ func (s *ServerModel) CreateCashMovementChiqim(c *gin.Context) {
 	s.createCashMovementScoped(c, isChiqimCashKind)
 }
 
+func (s *ServerModel) CreateCashMovementOmbor(c *gin.Context) {
+	s.createCashMovementScoped(c, isOmborCashKind)
+}
+
 func (s *ServerModel) VoidCashMovement(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		s.abortClient(c, http.StatusBadRequest, "invalid payload")
 		return
 	}
 	userID, _ := c.Get("user_id")
@@ -296,11 +387,11 @@ func (s *ServerModel) VoidCashMovement(c *gin.Context) {
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrCashMovementNotFound):
-			c.JSON(http.StatusNotFound, gin.H{"error": "cash movement not found"})
+			s.abortClient(c, http.StatusNotFound, "cash movement not found")
 		case errors.Is(err, store.ErrCashMovementVoided):
-			c.JSON(http.StatusConflict, gin.H{"error": "cash movement already voided"})
+			s.abortClient(c, http.StatusConflict, "cash movement already voided")
 		case errors.Is(err, store.ErrCashMovementVoidExpired):
-			c.JSON(http.StatusConflict, gin.H{"error": "cash movement void window expired"})
+			s.abortClient(c, http.StatusConflict, "cash movement void window expired")
 		default:
 			s.abortDB(c, err)
 		}

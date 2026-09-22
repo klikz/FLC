@@ -53,6 +53,7 @@ type ZayavkaCargoItem struct {
 	TotalCostUSD        float64 `json:"total_cost_usd,omitempty"`
 	TotalCostCNY        float64 `json:"total_cost_cny,omitempty"`
 	AvgUnitCostUSD      float64 `json:"avg_unit_cost_usd,omitempty"`
+	AvgUnitCostCNY      float64 `json:"avg_unit_cost_cny,omitempty"`
 	MeasurementUnitID   int64   `json:"measurement_unit_id"`
 	MeasurementUnit     string  `json:"measurement_unit,omitempty"`
 	Batch               string  `json:"batch,omitempty"`
@@ -104,6 +105,7 @@ type ZayavkaCargoItemDetail struct {
 }
 
 type ZayavkaCargoItemInput struct {
+	ID                int64   `json:"id,omitempty"`
 	Name              string  `json:"name" binding:"required"`
 	Model             string  `json:"model"`
 	Quantity          float64 `json:"quantity" binding:"required,gt=0"`
@@ -246,6 +248,7 @@ type WarehouseBalanceItem struct {
 	PlannedQuantity   float64 `json:"planned_quantity,omitempty"`
 	TotalCostUSD      float64 `json:"total_cost_usd,omitempty"`
 	AvgUnitCostUSD    float64 `json:"avg_unit_cost_usd,omitempty"`
+	AvgUnitCostCNY    float64 `json:"avg_unit_cost_cny,omitempty"`
 	CreatedAt         string  `json:"created_at,omitempty"`
 }
 
@@ -293,6 +296,7 @@ type CargoCostSummary struct {
 	TotalCostUSD   float64 `json:"total_cost_usd"`
 	TotalCostCNY   float64 `json:"total_cost_cny"`
 	AvgUnitCostUSD float64 `json:"avg_unit_cost_usd"`
+	AvgUnitCostCNY float64 `json:"avg_unit_cost_cny"`
 	Quantity       float64 `json:"quantity"`
 }
 

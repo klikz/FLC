@@ -74,6 +74,7 @@ func (r *Repo) ListCargoUnitCosts(ctx context.Context, agentID, cargoItemID, tra
 		        c.usd_cny_rate,
 		        c.amount_cny,
 		        c.unit_cost,
+		        COALESCE(c.unit_cost_cny, 0),
 		        c.weight_kg,
 		        c.volume_m3,
 		        c.created_at
@@ -114,6 +115,7 @@ func (r *Repo) ListCargoUnitCosts(ctx context.Context, agentID, cargoItemID, tra
 			&item.UsdCnyRate,
 			&item.AmountCNY,
 			&item.UnitCost,
+			&item.UnitCostCNY,
 			&item.WeightKg,
 			&item.VolumeM3,
 			&createdAt,

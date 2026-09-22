@@ -11,11 +11,13 @@ import {
   uploadTrackingFiles,
 } from '../services/api'
 import ConfirmDialog from '../components/ConfirmDialog'
+import HarajatlarCard from '../components/HarajatlarCard'
 import TruckCapacityMeter from '../components/TruckCapacityMeter'
 import LoadSummaryStrip from '../components/LoadSummaryStrip'
 import ZayavkaMultiPicker from '../components/ZayavkaMultiPicker'
 import { buildPricedCargoLines } from '../utils/cargoPricing'
-import { formatCnyApproxMasked, MONEY_MASK } from '../utils/money'
+import { formatMoneyWithCny } from '../utils/agentReport'
+import { MONEY_MASK } from '../utils/money'
 
 function getFileExtensionLabel(name) {
   const dot = String(name).lastIndexOf('.')
@@ -53,7 +55,11 @@ function TrackingCreatePage() {
     expected_arrival_date: '',
     car_number: '',
     amount_usd: '',
-    extra_costs_usd: '0',
+    amount_cny: '',
+    agent_amount_usd: '',
+    agent_amount_cny: '',
+    extra_costs_usd: '',
+    extra_costs_cny: '',
   })
   const [validationDialog, setValidationDialog] = useState({
     open: false,
@@ -85,8 +91,13 @@ function TrackingCreatePage() {
   )
 
   const freightUsd = form.amount_usd === '' ? 0 : Number(form.amount_usd)
+  const freightCny = form.amount_cny === '' ? 0 : Number(form.amount_cny)
+  const agentUsd = form.agent_amount_usd === '' ? 0 : Number(form.agent_amount_usd)
+  const agentCny = form.agent_amount_cny === '' ? 0 : Number(form.agent_amount_cny)
   const extraCostsUsd = form.extra_costs_usd === '' ? 0 : Number(form.extra_costs_usd)
-  const totalCostUsd = freightUsd + extraCostsUsd
+  const extraCostsCny = form.extra_costs_cny === '' ? 0 : Number(form.extra_costs_cny)
+  const totalCostUsd = freightUsd + agentUsd + extraCostsUsd
+  const totalCostCny = freightCny + agentCny + extraCostsCny
 
   const priced = useMemo(
     () =>
@@ -95,10 +106,21 @@ function TrackingCreatePage() {
         shippedQuantities,
         maxWeightKg: truckSettings.max_weight_kg,
         maxVolumeM3: truckSettings.max_volume_m3,
-        // Summa + qo'shimcha xarajatlar → mahsulot tan narxiga (CW bo'yicha)
         totalAmount: totalCostUsd,
       }),
     [selectedItems, shippedQuantities, truckSettings, totalCostUsd],
+  )
+
+  const pricedCny = useMemo(
+    () =>
+      buildPricedCargoLines({
+        selectedItems,
+        shippedQuantities,
+        maxWeightKg: truckSettings.max_weight_kg,
+        maxVolumeM3: truckSettings.max_volume_m3,
+        totalAmount: totalCostCny,
+      }),
+    [selectedItems, shippedQuantities, truckSettings, totalCostCny],
   )
 
   const amountByCargoId = useMemo(() => {
@@ -108,6 +130,14 @@ function TrackingCreatePage() {
     })
     return map
   }, [priced.lines])
+
+  const amountCnyByCargoId = useMemo(() => {
+    const map = {}
+    pricedCny.lines.forEach((line) => {
+      map[line.id] = line.amount
+    })
+    return map
+  }, [pricedCny.lines])
 
   const carPhotoPreviews = useMemo(
     () => carPhotos.map((file) => ({ file, url: URL.createObjectURL(file) })),
@@ -256,11 +286,11 @@ function TrackingCreatePage() {
       return showValidationDialog('Sanalar va fura nomeri to‘ldirilishi shart.')
     }
     if (canViewTrackingAmounts) {
-      if (form.amount_usd === '' || Number(form.amount_usd) < 0) {
-        return showValidationDialog('Summa to‘g‘ri kiritilmagan.')
+      if (totalCostUsd > 0 && !priced.summary.amountMatches) {
+        return showValidationDialog('USD summa va mahsulotlar yig‘indisi mos emas.')
       }
-      if (!priced.summary.amountMatches) {
-        return showValidationDialog('Umumiy summa va mahsulotlar yig‘indisi mos emas.')
+      if (totalCostCny > 0 && !pricedCny.summary.amountMatches) {
+        return showValidationDialog('CNY summa va mahsulotlar yig‘indisi mos emas.')
       }
     }
 
@@ -277,6 +307,7 @@ function TrackingCreatePage() {
         cargo_item_id: id,
         shipped_quantity: shippedQuantity,
         amount_usd: canViewTrackingAmounts ? Number(amountByCargoId[id] || 0) : 0,
+        amount_cny: canViewTrackingAmounts ? Number(amountCnyByCargoId[id] || 0) : 0,
       }
     })
 
@@ -292,19 +323,19 @@ function TrackingCreatePage() {
 
     setCreating(true)
     try {
+      const num = (v) => (v === '' || v == null ? 0 : Number(v) || 0)
       const payload = {
         warehouse_id: Number(form.warehouse_id),
         agent_id: Number(form.agent_id),
         loading_date: form.loading_date,
         expected_arrival_date: form.expected_arrival_date,
         car_number: form.car_number.trim(),
-        amount_usd: canViewTrackingAmounts ? Number(form.amount_usd) || 0 : 0,
-        extra_costs_usd: canViewTrackingAmounts
-          ? form.extra_costs_usd === ''
-            ? 0
-            : Number(form.extra_costs_usd)
-          : 0,
-        usd_cny_rate: Number(truckSettings.usd_cny_rate) || 0,
+        amount_usd: canViewTrackingAmounts ? num(form.amount_usd) : 0,
+        amount_cny: canViewTrackingAmounts ? num(form.amount_cny) : 0,
+        extra_costs_usd: canViewTrackingAmounts ? num(form.extra_costs_usd) : 0,
+        extra_costs_cny: canViewTrackingAmounts ? num(form.extra_costs_cny) : 0,
+        agent_amount_usd: canViewTrackingAmounts ? num(form.agent_amount_usd) : 0,
+        agent_amount_cny: canViewTrackingAmounts ? num(form.agent_amount_cny) : 0,
         cargo_items: cargoItemsPayload,
       }
       if (selectedZayavkaIds.length === 1) {
@@ -399,50 +430,21 @@ function TrackingCreatePage() {
                 Fura nomeri
                 <input name="car_number" value={form.car_number} onChange={handleFormChange} required />
               </label>
-              <label>
-                Summa ($)
-                <input
-                  type="number"
-                  name="amount_usd"
-                  min="0"
-                  step="0.01"
-                  value={canViewTrackingAmounts ? form.amount_usd : ''}
-                  onChange={handleFormChange}
-                  required={canViewTrackingAmounts}
-                  disabled={!canViewTrackingAmounts}
-                  placeholder={canViewTrackingAmounts ? undefined : MONEY_MASK}
-                />
-                <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {canViewTrackingAmounts
-                    ? form.amount_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
-                      ? `${formatCnyApproxMasked(form.amount_usd, truckSettings.usd_cny_rate, true)} (kurs ${truckSettings.usd_cny_rate})`
-                      : '\u00a0'
-                    : "Summa uchun «Pul ko'rinishi: tracking summalari» ruxsati kerak"}
-                </span>
-              </label>
-              <label>
-                Qo&apos;shimcha xarajatlar ($)
-                <input
-                  type="number"
-                  name="extra_costs_usd"
-                  min="0"
-                  step="0.01"
-                  value={canViewTrackingAmounts ? form.extra_costs_usd : ''}
-                  onChange={handleFormChange}
-                  disabled={!canViewTrackingAmounts}
-                  placeholder={canViewTrackingAmounts ? undefined : MONEY_MASK}
-                />
-                <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {canViewTrackingAmounts
-                    ? `Tan narxga qo‘shiladi${
-                        form.extra_costs_usd !== '' && Number(truckSettings.usd_cny_rate) > 0
-                          ? ` · ${formatCnyApproxMasked(form.extra_costs_usd, truckSettings.usd_cny_rate, true)}`
-                          : ''
-                      }`
-                    : "Summa uchun «Pul ko'rinishi: tracking summalari» ruxsati kerak"}
-                </span>
-              </label>
             </div>
+
+            <HarajatlarCard
+              canView={canViewTrackingAmounts}
+              mask={MONEY_MASK}
+              values={{
+                amount_usd: form.amount_usd,
+                amount_cny: form.amount_cny,
+                agent_amount_usd: form.agent_amount_usd,
+                agent_amount_cny: form.agent_amount_cny,
+                extra_costs_usd: form.extra_costs_usd,
+                extra_costs_cny: form.extra_costs_cny,
+              }}
+              onChange={(next) => setForm((current) => ({ ...current, ...next }))}
+            />
 
             <h2 className="section-subtitle">Zayavkalar</h2>
             <ZayavkaMultiPicker
@@ -463,7 +465,7 @@ function TrackingCreatePage() {
               amountMatches={priced.summary.amountMatches}
               showAmount
               canViewMoney={canViewTrackingAmounts}
-              usdCnyRate={truckSettings.usd_cny_rate}
+              usdCnyRate={0}
             />
             <TruckCapacityMeter
               maxWeightKg={truckSettings.max_weight_kg}
@@ -499,13 +501,14 @@ function TrackingCreatePage() {
                     <th>kg</th>
                     <th>m³</th>
                     <th>CW</th>
-                    <th>$</th>
+                    <th>$/¥</th>
                   </tr>
                 </thead>
                 <tbody>
                   {availableCargo.map((item) => {
                     const checked = selectedCargoIds.includes(item.id)
                     const pricedLine = priced.lines.find((line) => line.id === item.id)
+                    const pricedCnyLine = pricedCny.lines.find((line) => line.id === item.id)
                     const shipped = Number(shippedQuantities[item.id] ?? item.quantity)
                     const ratio = item.quantity > 0 ? shipped / item.quantity : 0
                     return (
@@ -539,7 +542,16 @@ function TrackingCreatePage() {
                         <td>{checked ? ((item.weight || 0) * ratio).toFixed(1) : '—'}</td>
                         <td>{checked ? ((item.volume_m3 || 0) * ratio).toFixed(2) : '—'}</td>
                         <td>{pricedLine ? pricedLine.cw.toFixed(3) : '—'}</td>
-                        <td>{pricedLine ? pricedLine.amount.toFixed(2) : '—'}</td>
+                        <td>
+                          {checked && canViewTrackingAmounts
+                            ? formatMoneyWithCny(
+                                pricedLine?.amount || 0,
+                                pricedCnyLine?.amount || 0,
+                              )
+                            : checked
+                              ? MONEY_MASK
+                              : '—'}
+                        </td>
                       </tr>
                     )
                   })}

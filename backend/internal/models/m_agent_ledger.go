@@ -16,8 +16,9 @@ type AgentLedgerEntry struct {
 	AgentName            string  `json:"agent_name,omitempty"`
 	EntryType            string  `json:"entry_type"`
 	Direction            string  `json:"direction"`
+	Currency             string  `json:"currency,omitempty"`
 	AmountUSD            float64 `json:"amount_usd"`
-	UsdCnyRate           float64 `json:"usd_cny_rate"`
+	UsdCnyRate           float64 `json:"usd_cny_rate,omitempty"`
 	AmountCNY            float64 `json:"amount_cny"`
 	WarehouseID          int64   `json:"warehouse_id,omitempty"`
 	TrackingID           int64   `json:"tracking_id,omitempty"`

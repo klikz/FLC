@@ -10,10 +10,16 @@ import {
   fetchWarehouseTransfer,
   voidCashMovement,
 } from '../services/api'
-import { formatMoneyWithCny, formatUsdAmount } from '../utils/agentReport'
+import { formatMoneyWithCny } from '../utils/agentReport'
 import { formatDateTime } from '../utils/formatters'
-import { formatUsd } from '../utils/money'
-import { agentRemainingUsd, CASH_KIND } from '../utils/moliya'
+import {
+  agentRemainingCny,
+  agentRemainingUsd,
+  CASH_KIND,
+  CASH_SETTLE_SIDE,
+  hasAgentRemaining,
+  pickPayableCurrency,
+} from '../utils/moliya'
 
 function ledgerTypeLabel(entryType) {
   switch (entryType) {
@@ -45,12 +51,15 @@ function MoliyaChiqimDetailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [payOpen, setPayOpen] = useState(false)
+  const [payCurrency, setPayCurrency] = useState('USD')
   const [amountUsd, setAmountUsd] = useState('')
+  const [amountCny, setAmountCny] = useState('')
   const [comment, setComment] = useState('')
   const [clientPay, setClientPay] = useState(null)
   const [clientAmountUsd, setClientAmountUsd] = useState('')
   const [clientComment, setClientComment] = useState('')
   const [clientAdvanceUsd, setClientAdvanceUsd] = useState(0)
+  const [clientAdvanceCny, setClientAdvanceCny] = useState(0)
   const [saving, setSaving] = useState(false)
   const [voidingId, setVoidingId] = useState(null)
 
@@ -62,8 +71,11 @@ function MoliyaChiqimDetailPage() {
       if (agentIdParam) params.agent_id = agentIdParam
       const response = await fetchCashPayableDetail(params)
       setData(response)
-      const agentRem = agentRemainingUsd(response?.item)
-      setAmountUsd(agentRem > 0 ? String(agentRem) : '')
+      const usdRem = agentRemainingUsd(response?.item)
+      const cnyRem = agentRemainingCny(response?.item)
+      setPayCurrency(usdRem > 0.004 ? 'USD' : cnyRem > 0.004 ? 'CNY' : 'USD')
+      setAmountUsd(usdRem > 0.004 ? String(usdRem) : '')
+      setAmountCny(cnyRem > 0.004 ? String(cnyRem) : '')
 
       if (kind === 'tracking') {
         const tracking = await fetchTracking(id)
@@ -74,6 +86,7 @@ function MoliyaChiqimDetailPage() {
             model: row.model,
             quantity: row.shipped_quantity ?? row.quantity,
             amount_usd: row.amount_usd,
+            amount_cny: row.amount_cny,
             receiver_name: row.receiver_name,
             receiver_id: row.receiver_id,
             zayavka_id: row.zayavka_id,
@@ -89,6 +102,7 @@ function MoliyaChiqimDetailPage() {
             model: row.model,
             quantity: row.shipped_quantity,
             amount_usd: row.amount_usd,
+            amount_cny: row.amount_cny,
             receiver_name: row.receiver_name,
             receiver_id: row.receiver_id,
             zayavka_id: row.zayavka_id,
@@ -125,21 +139,33 @@ function MoliyaChiqimDetailPage() {
     return (
       canPayClientSource(kind) &&
       Boolean(row?.receiver_id) &&
-      Number(row.remaining_usd) > 0.004
+      (Number(row.remaining_usd) > 0.004 || Number(row.remaining_cny) > 0.004)
     )
   }
 
   async function openClientPay(row) {
     if (!canPayClientRow(row)) return
     setClientPay(row)
-    setClientAmountUsd(Number(row.remaining_usd) > 0 ? String(row.remaining_usd) : '')
+    const remUsd = Number(row.remaining_usd) || 0
+    const remCny = Number(row.remaining_cny) || 0
+    const currency = pickPayableCurrency(remUsd, remCny)
+    setClientAmountUsd(
+      currency === 'USD' && remUsd > 0
+        ? String(remUsd)
+        : currency === 'CNY' && remCny > 0
+          ? String(remCny)
+          : '',
+    )
     setClientComment('')
     setClientAdvanceUsd(0)
+    setClientAdvanceCny(0)
     try {
       const unpaid = await fetchCashReceiverUnpaid(row.receiver_id)
       setClientAdvanceUsd(Number(unpaid.advance_usd) || 0)
+      setClientAdvanceCny(Number(unpaid.advance_cny) || 0)
     } catch {
       setClientAdvanceUsd(0)
+      setClientAdvanceCny(0)
     }
   }
 
@@ -147,9 +173,15 @@ function MoliyaChiqimDetailPage() {
     event.preventDefault()
     const amount = Number(clientAmountUsd)
     if (!(amount > 0) || !clientPay?.receiver_id) return
+    const remUsd = Number(clientPay.remaining_usd) || 0
+    const remCny = Number(clientPay.remaining_cny) || 0
+    const useCny = pickPayableCurrency(remUsd, remCny) === 'CNY'
     const payload = {
       kind: CASH_KIND.RECEIVER_TRACKING_IN,
-      amount_usd: amount,
+      settle_side: CASH_SETTLE_SIDE.AGENT,
+      currency: useCny ? 'CNY' : 'USD',
+      amount_usd: useCny ? 0 : amount,
+      amount_cny: useCny ? amount : 0,
       receiver_id: Number(clientPay.receiver_id),
       comment: clientComment.trim(),
     }
@@ -171,20 +203,32 @@ function MoliyaChiqimDetailPage() {
 
   async function handlePay(event) {
     event.preventDefault()
-    const amount = Number(amountUsd)
-    if (!(amount > 0) || !data?.agent_id) return
+    if (!data?.agent_id) return
+    const usd = Number(amountUsd) || 0
+    const cny = Number(amountCny) || 0
+    if (!(usd > 0.004) && !(cny > 0.004)) return
     setSaving(true)
     try {
-      const payload = {
+      const base = {
         kind: CASH_KIND.AGENT_PAYMENT_OUT,
-        amount_usd: amount,
         agent_id: data.agent_id,
         comment: comment.trim(),
       }
-      if (kind === 'tracking') payload.tracking_id = Number(id)
-      if (kind === 'transfer') payload.warehouse_transfer_id = Number(id)
-      if (item?.zayavka_id) payload.zayavka_id = item.zayavka_id
-      await createCashMovement(payload, 'chiqim')
+      if (kind === 'tracking') base.tracking_id = Number(id)
+      if (kind === 'transfer') base.warehouse_transfer_id = Number(id)
+      if (item?.zayavka_id) base.zayavka_id = item.zayavka_id
+      if (usd > 0.004) {
+        await createCashMovement(
+          { ...base, currency: 'USD', amount_usd: usd, amount_cny: 0 },
+          'chiqim',
+        )
+      }
+      if (cny > 0.004) {
+        await createCashMovement(
+          { ...base, currency: 'CNY', amount_usd: 0, amount_cny: cny },
+          'chiqim',
+        )
+      }
       setPayOpen(false)
       setComment('')
       await load()
@@ -230,10 +274,13 @@ function MoliyaChiqimDetailPage() {
           <button
             type="button"
             className="primary-button"
-            disabled={!data?.agent_id || !(agentRemainingUsd(item) > 0.004)}
+            disabled={!data?.agent_id || !hasAgentRemaining(item)}
             onClick={() => {
-              const rem = agentRemainingUsd(item)
-              setAmountUsd(rem > 0 ? String(rem) : '')
+              const usdRem = agentRemainingUsd(item)
+              const cnyRem = agentRemainingCny(item)
+              setPayCurrency(usdRem > 0.004 ? 'USD' : cnyRem > 0.004 ? 'CNY' : 'USD')
+              setAmountUsd(usdRem > 0.004 ? String(usdRem) : '')
+              setAmountCny(cnyRem > 0.004 ? String(cnyRem) : '')
               setPayOpen(true)
             }}
           >
@@ -264,6 +311,12 @@ function MoliyaChiqimDetailPage() {
             >
               <span>Qoldiq</span>
               <strong>{formatMoneyWithCny(item.remaining_usd, item.remaining_cny)}</strong>
+            </div>
+            <div className="moliya-party-balance__item">
+              <span>Agent qoldiq</span>
+              <strong>
+                {formatMoneyWithCny(agentRemainingUsd(item), agentRemainingCny(item))}
+              </strong>
             </div>
           </div>
 
@@ -313,18 +366,18 @@ function MoliyaChiqimDetailPage() {
                       return (
                       <tr key={row.receiver_id}>
                         <td>{row.receiver_name || `#${row.receiver_id}`}</td>
-                        <td>{formatUsd(row.charged_usd)}</td>
-                        <td>{formatUsd(row.paid_usd)}</td>
-                        <td>{formatUsd(row.remaining_usd)}</td>
+                        <td>{formatMoneyWithCny(row.charged_usd, row.charged_cny)}</td>
+                        <td>{formatMoneyWithCny(row.paid_usd, row.paid_cny)}</td>
+                        <td>{formatMoneyWithCny(row.remaining_usd, row.remaining_cny)}</td>
                         <td>
                           <button
                             type="button"
                             className="moliya-unpaid__pay"
-                            title="Mijoz to'lovi"
+                            title="Mijoz to'lovi (agent)"
                             disabled={!canPayClient}
                             onClick={() => openClientPay(row)}
                           >
-                            🔒
+                            💵
                           </button>
                         </td>
                       </tr>
@@ -336,23 +389,29 @@ function MoliyaChiqimDetailPage() {
                       </td>
                       <td>
                         <strong>
-                          {formatUsd(
+                          {formatMoneyWithCny(
                             item.clients.reduce((sum, row) => sum + (Number(row.charged_usd) || 0), 0),
+                            item.clients.reduce((sum, row) => sum + (Number(row.charged_cny) || 0), 0),
                           )}
                         </strong>
                       </td>
                       <td>
                         <strong>
-                          {formatUsd(
+                          {formatMoneyWithCny(
                             item.clients.reduce((sum, row) => sum + (Number(row.paid_usd) || 0), 0),
+                            item.clients.reduce((sum, row) => sum + (Number(row.paid_cny) || 0), 0),
                           )}
                         </strong>
                       </td>
                       <td>
                         <strong>
-                          {formatUsd(
+                          {formatMoneyWithCny(
                             item.clients.reduce(
                               (sum, row) => sum + (Number(row.remaining_usd) || 0),
+                              0,
+                            ),
+                            item.clients.reduce(
+                              (sum, row) => sum + (Number(row.remaining_cny) || 0),
                               0,
                             ),
                           )}
@@ -380,7 +439,7 @@ function MoliyaChiqimDetailPage() {
                       <th>Mijoz</th>
                       <th>Zayavka</th>
                       <th>Miqdor</th>
-                      <th>Ulush ($)</th>
+                      <th>Ulush ($/¥)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -402,7 +461,11 @@ function MoliyaChiqimDetailPage() {
                           )}
                         </td>
                         <td>{row.quantity ?? '—'}</td>
-                        <td>{row.amount_usd != null ? formatUsd(row.amount_usd) : '—'}</td>
+                        <td>
+                          {row.amount_usd != null || row.amount_cny != null
+                            ? formatMoneyWithCny(row.amount_usd, row.amount_cny)
+                            : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -435,7 +498,7 @@ function MoliyaChiqimDetailPage() {
                         <td>{ledgerTypeLabel(row.entry_type)}</td>
                         <td>{row.direction === 'plus' ? '+' : '−'}</td>
                         <td>
-                          {formatMoneyWithCny(row.amount_usd, row.amount_cny, row.usd_cny_rate)}
+                          {formatMoneyWithCny(row.amount_usd, row.amount_cny)}
                         </td>
                         <td>
                           {row.zayavka_id ? (
@@ -482,18 +545,16 @@ function MoliyaChiqimDetailPage() {
           <p className="moliya-form-meta">
             {item?.label || `#${id}`}
             {item
-              ? ` · agent qoldiq ${formatUsdAmount(agentRemainingUsd(item))}`
+              ? ` · agent qoldiq ${formatMoneyWithCny(agentRemainingUsd(item), agentRemainingCny(item))}`
               : ''}
           </p>
           <label>
-            Summa (USD)
+            Summa
             <input
-              type="number"
-              min="0.01"
-              step="0.01"
+              type="text"
+              readOnly
               required
-              value={amountUsd}
-              onChange={(e) => setAmountUsd(e.target.value)}
+              value={formatMoneyWithCny(amountUsd, amountCny)}
             />
           </label>
           <label>
@@ -514,7 +575,7 @@ function MoliyaChiqimDetailPage() {
 
       <Modal
         open={Boolean(clientPay)}
-        title="Mijoz to'lovi"
+        title="Mijoz to'lovi (agent)"
         showTitle
         className="zayavka-preview-modal__content--form moliya-modal"
         onClose={() => !saving && setClientPay(null)}
@@ -524,15 +585,17 @@ function MoliyaChiqimDetailPage() {
           <form className="moliya-form" onSubmit={handleClientPay}>
             <p className="moliya-form-meta">
               {clientPay.receiver_name || `#${clientPay.receiver_id}`}
-              {` · ulush ${formatUsdAmount(clientPay.charged_usd)}`}
-              {` · to'lagan ${formatUsdAmount(clientPay.paid_usd)}`}
-              {` · qolgan ${formatUsdAmount(clientPay.remaining_usd)}`}
-              {clientAdvanceUsd > 0
-                ? ` · oldindan ${formatUsdAmount(clientAdvanceUsd)} (avval yechiladi)`
+              {` · ulush ${formatMoneyWithCny(clientPay.charged_usd, clientPay.charged_cny)}`}
+              {` · to'lagan ${formatMoneyWithCny(clientPay.paid_usd, clientPay.paid_cny)}`}
+              {` · qolgan ${formatMoneyWithCny(clientPay.remaining_usd, clientPay.remaining_cny)}`}
+              {clientAdvanceUsd > 0.004 || clientAdvanceCny > 0.004
+                ? ` · oldindan ${formatMoneyWithCny(clientAdvanceUsd, clientAdvanceCny)} (avval yechiladi)`
                 : ''}
             </p>
             <label>
-              Summa (USD)
+              {pickPayableCurrency(clientPay.remaining_usd, clientPay.remaining_cny) === 'CNY'
+                ? 'Summa (CNY)'
+                : 'Summa (USD)'}
               <input
                 type="number"
                 min="0.01"

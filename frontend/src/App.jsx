@@ -44,6 +44,8 @@ const TransferDetailPage = lazy(() => import('./pages/TransferDetailPage'))
 const AgentReportPage = lazy(() => import('./pages/AgentReportPage'))
 const MoliyaKirimPage = lazy(() => import('./pages/MoliyaKirimPage'))
 const MoliyaChiqimPage = lazy(() => import('./pages/MoliyaChiqimPage'))
+const MoliyaOmborPage = lazy(() => import('./pages/MoliyaOmborPage'))
+const MoliyaOmborDetailPage = lazy(() => import('./pages/MoliyaOmborDetailPage'))
 const MoliyaChiqimDetailPage = lazy(() => import('./pages/MoliyaChiqimDetailPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
@@ -88,6 +90,8 @@ function App() {
                 <Route path="/moliya" element={<Navigate to="/moliya/kirim" replace />} />
                 <Route path="/moliya/kirim" element={<MoliyaKirimPage />} />
                 <Route path="/moliya/chiqim" element={<MoliyaChiqimPage />} />
+                <Route path="/moliya/ombor" element={<MoliyaOmborPage />} />
+                <Route path="/moliya/ombor/:kind/:id" element={<MoliyaOmborDetailPage />} />
                 <Route path="/moliya/chiqim/:kind/:id" element={<MoliyaChiqimDetailPage />} />
                 <Route path="/ombor/kirim-yaratish" element={<KirimCreatePage />} />
                 <Route

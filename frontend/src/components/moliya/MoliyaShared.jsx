@@ -81,7 +81,7 @@ export function MoliyaMovementsTable({ movements, voidingId, onVoid }) {
                     isCashInKind(item.kind) ? 'moliya-amount--in' : 'moliya-amount--out'
                   }`}
                 >
-                  {formatMoneyWithCny(item.amount_usd, item.amount_cny, item.usd_cny_rate)}
+                  {formatMoneyWithCny(item.amount_usd, item.amount_cny)}
                 </td>
                 <td>{sourceCell(item)}</td>
                 <td>{item.created_by_username || '—'}</td>

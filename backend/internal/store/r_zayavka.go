@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 )
 
 var ErrInvalidCargoReadyAt = errors.New("invalid cargo ready at")
+var ErrZayavkaLocked = errors.New("zayavka locked after loading started")
+var ErrZayavkaNotFound = errors.New("zayavka not found")
 
 const (
 	ZayavkaStatusPending           = "pending"
@@ -192,6 +195,158 @@ func (r *Repo) CreateZayavka(ctx context.Context, request models.CreateZayavkaRe
 		return zayavka, nil
 	}
 	return refreshed, nil
+}
+
+func (r *Repo) zayavkaHasShippedCargoTx(ctx context.Context, tx *sql.Tx, zayavkaID int64) (bool, error) {
+	var exists bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(
+			SELECT 1
+			FROM zayavka_cargo_items c
+			JOIN tracking_cargo_items tci ON tci.cargo_item_id = c.id
+			WHERE c.zayavka_id = $1 AND tci.shipped_quantity > 0
+		)`, zayavkaID,
+	).Scan(&exists)
+	return exists, err
+}
+
+func (r *Repo) UpdateZayavka(ctx context.Context, id int64, request models.CreateZayavkaRequest) (models.Zayavka, error) {
+	if id <= 0 {
+		return models.Zayavka{}, ErrZayavkaNotFound
+	}
+	tx, err := r.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM zayavkas WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return models.Zayavka{}, err
+	}
+	if !exists {
+		return models.Zayavka{}, ErrZayavkaNotFound
+	}
+	locked, err := r.zayavkaHasShippedCargoTx(ctx, tx, id)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	if locked {
+		return models.Zayavka{}, ErrZayavkaLocked
+	}
+
+	cargoReadyAt, err := parseCargoReadyAt(request.CargoReadyAt)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	volumeM3 := request.VolumeM3
+	if volumeM3 <= 0 {
+		volumeM3 = request.VolumeLength * request.VolumeWidth * request.VolumeHeight
+	}
+	if len(request.CargoItems) > 0 {
+		var cargoWeight, cargoVolume float64
+		for _, item := range request.CargoItems {
+			cargoWeight += item.Weight
+			cargoVolume += item.VolumeM3
+		}
+		request.Weight = cargoWeight
+		volumeM3 = cargoVolume
+	}
+	supplierID, err := ensurePartnerID(ctx, tx, "suppliers", request.SupplierName)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	receiverID, err := ensurePartnerID(ctx, tx, "receivers", request.ReceiverName)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	regionExists, err := r.RegionExists(ctx, request.RegionID)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	if !regionExists {
+		return models.Zayavka{}, sql.ErrNoRows
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE zayavkas SET
+			general_name = $2, type = $3, quantity = $4, weight = $5,
+			volume_length = $6, volume_width = $7, volume_height = $8, volume_m3 = $9,
+			cargo_ready_at = $10, supplier_id = $11, receiver_id = $12, region_id = $13
+		 WHERE id = $1`,
+		id,
+		request.GeneralName, request.Type, request.Quantity, request.Weight,
+		request.VolumeLength, request.VolumeWidth, request.VolumeHeight, volumeM3,
+		cargoReadyAt, supplierID, receiverID, request.RegionID,
+	); err != nil {
+		return models.Zayavka{}, err
+	}
+
+	keepIDs := make([]int64, 0, len(request.CargoItems))
+	for index, item := range request.CargoItems {
+		name := strings.TrimSpace(item.Name)
+		model := strings.TrimSpace(item.Model)
+		batch := strings.TrimSpace(item.Batch)
+		if item.ID > 0 {
+			res, err := tx.ExecContext(ctx,
+				`UPDATE zayavka_cargo_items SET
+					name = $2, model = NULLIF($3, ''), quantity = $4, weight = $5,
+					volume_m3 = $6, measurement_unit_id = $7, batch = NULLIF($8, ''), sort_order = $9
+				 WHERE id = $1 AND zayavka_id = $10`,
+				item.ID, name, model, item.Quantity, item.Weight,
+				item.VolumeM3, item.MeasurementUnitID, batch, index, id,
+			)
+			if err != nil {
+				return models.Zayavka{}, err
+			}
+			affected, _ := res.RowsAffected()
+			if affected == 0 {
+				return models.Zayavka{}, ErrZayavkaNotFound
+			}
+			keepIDs = append(keepIDs, item.ID)
+			continue
+		}
+		var newID int64
+		if err := tx.QueryRowContext(ctx,
+			`INSERT INTO zayavka_cargo_items (
+				zayavka_id, name, model, quantity, weight, volume_m3, measurement_unit_id, batch, sort_order
+			) VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, NULLIF($8, ''), $9)
+			 RETURNING id`,
+			id, name, model, item.Quantity, item.Weight, item.VolumeM3, item.MeasurementUnitID, batch, index,
+		).Scan(&newID); err != nil {
+			return models.Zayavka{}, err
+		}
+		keepIDs = append(keepIDs, newID)
+	}
+
+	if len(keepIDs) == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM zayavka_cargo_items WHERE zayavka_id = $1`, id); err != nil {
+			return models.Zayavka{}, err
+		}
+	} else {
+		args := make([]any, 0, len(keepIDs)+1)
+		args = append(args, id)
+		ph := make([]string, 0, len(keepIDs))
+		for i, cargoID := range keepIDs {
+			ph = append(ph, fmt.Sprintf("$%d", i+2))
+			args = append(args, cargoID)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM zayavka_cargo_items
+			 WHERE zayavka_id = $1 AND id NOT IN (`+strings.Join(ph, ",")+`)`,
+			args...,
+		); err != nil {
+			return models.Zayavka{}, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return models.Zayavka{}, err
+	}
+	if err := r.RecalculateZayavkaWorkflowStatus(ctx, id); err != nil {
+		return models.Zayavka{}, err
+	}
+	return r.GetZayavkaByID(ctx, id)
 }
 
 func parseCargoReadyAt(raw string) (time.Time, error) {

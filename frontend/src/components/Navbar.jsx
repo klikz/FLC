@@ -398,7 +398,16 @@ function Navbar() {
                   }
                   onClick={() => setOpenMenu(null)}
                 >
-                  Chiqim
+                  Agent
+                </NavLink>
+                <NavLink
+                  to="/moliya/ombor"
+                  className={({ isActive }) =>
+                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
+                  }
+                  onClick={() => setOpenMenu(null)}
+                >
+                  Ombor
                 </NavLink>
               </div>
             )}

@@ -81,11 +81,11 @@ export function formatMoneyWithCny(usd, cny, rate) {
   const usdLabel = formatUsdAmount(usd)
   const cnyValue = cny != null && cny !== '' ? Number(cny) : null
   if (cnyValue != null && !Number.isNaN(cnyValue)) {
-    return `${usdLabel} (≈ ${formatCnyAmount(cnyValue)})`
+    return `${usdLabel} / ${formatCnyAmount(cnyValue)}`
   }
   if (Number(rate) > 0) {
     const approx = (Number(usd) || 0) * Number(rate)
-    return `${usdLabel} (≈ ${formatCnyAmount(approx)})`
+    return `${usdLabel} / ${formatCnyAmount(approx)}`
   }
   return usdLabel
 }

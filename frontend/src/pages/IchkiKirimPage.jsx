@@ -16,6 +16,7 @@ function IchkiKirimPage() {
   const { canViewWarehouseCosts } = useAuth()
   const [warehouses, setWarehouses] = useState([])
   const [warehouseId, setWarehouseId] = useState(searchParams.get('warehouse_id') || '')
+  const [loadingWarehouses, setLoadingWarehouses] = useState(true)
   const [transfers, setTransfers] = useState([])
   const [loading, setLoading] = useState(false)
   const [selectedTransfer, setSelectedTransfer] = useState(null)
@@ -74,13 +75,30 @@ function IchkiKirimPage() {
 
   useEffect(() => {
     let active = true
-    fetchWarehouses('ichki')
-      .then((data) => {
-        if (active) setWarehouses(data)
-      })
-      .catch(() => {
-        if (active) setWarehouses([])
-      })
+    async function loadWarehouses() {
+      setLoadingWarehouses(true)
+      try {
+        const data = await fetchWarehouses('ichki')
+        if (!active) return
+        setWarehouses(data)
+        setWarehouseId((current) => {
+          if (current && data.some((item) => String(item.id) === String(current))) {
+            return String(current)
+          }
+          return data.length > 0 ? String(data[0].id) : ''
+        })
+      } catch {
+        if (active) {
+          setWarehouses([])
+          setWarehouseId('')
+        }
+      } finally {
+        if (active) {
+          setLoadingWarehouses(false)
+        }
+      }
+    }
+    loadWarehouses()
     return () => {
       active = false
     }
@@ -186,37 +204,40 @@ function IchkiKirimPage() {
 
   return (
     <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <h1>Ichki ombor — Kirim</h1>
-        <p>Tashqi ombordan yo&apos;ldagi transferlarni qabul qilish</p>
+      <div className="content-card__header content-card__header--actions">
+        <div>
+          <h1>Ichki ombor — Kirim</h1>
+          <p>Tashqi ombordan yo&apos;ldagi transferlarni qabul qilish</p>
+        </div>
+        <div className="warehouse-picker" role="group" aria-label="Ombor tanlash">
+          {loadingWarehouses && <p className="content-message">Omborlar yuklanmoqda...</p>}
+          {!loadingWarehouses && warehouses.length === 0 && (
+            <p className="content-message">Ombor topilmadi</p>
+          )}
+          {!loadingWarehouses &&
+            warehouses.map((item) => {
+              const selected = String(warehouseId) === String(item.id)
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`warehouse-picker__btn${selected ? ' is-active' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() => setWarehouseId(String(item.id))}
+                >
+                  {item.name}
+                </button>
+              )
+            })}
+        </div>
       </div>
 
       <div className="zayavka-form">
         <div className="zayavka-form__section">
-          <h2>Ichki ombor tanlash</h2>
-          <div className="zayavka-form__main-grid">
-            <label>
-              Ombor
-              <select
-                value={warehouseId}
-                onChange={(event) => setWarehouseId(event.target.value)}
-              >
-                <option value="" disabled>
-                  Tanlang
-                </option>
-                {warehouses.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-
-        <div className="zayavka-form__section">
           <h2>Yo&apos;ldagi transferlar</h2>
-          {!warehouseId && <p className="content-message">Avval omborni tanlang</p>}
+          {!warehouseId && !loadingWarehouses && (
+            <p className="content-message">Avval omborni tanlang</p>
+          )}
           {warehouseId && loading && <p className="content-message">Yuklanmoqda...</p>}
           {warehouseId && !loading && transfers.length === 0 && (
             <p className="content-message">Yo&apos;ldagi transferlar yo&apos;q</p>

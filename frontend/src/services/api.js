@@ -40,11 +40,22 @@ api.interceptors.response.use(
     try {
       const status = error.response?.status
       const url = error.config?.url || ''
+      const method = (error.config?.method || '').toUpperCase()
+      const rawError = error.response?.data?.error
+      const toastMessage = getErrorMessage(error)
+      console.error('[api]', {
+        status,
+        method,
+        url,
+        error: rawError || error.message,
+        data: error.response?.data,
+        toast: toastMessage,
+      })
       const isLoginRequest = url.includes('/auth/login')
       if (status === 401 && !isLoginRequest && unauthorizedHandler) {
         unauthorizedHandler()
       } else if (toastHandlers) {
-        toastHandlers.showError(getErrorMessage(error))
+        toastHandlers.showError(toastMessage)
       }
     } catch {
       // toast xatosi API xatosini yashirmasligi kerak
@@ -338,7 +349,9 @@ export async function fetchCashMovements(params = {}) {
       ? '/cash-movements/kirim'
       : scope === 'chiqim'
         ? '/cash-movements/chiqim'
-        : '/cash-movements'
+        : scope === 'ombor'
+          ? '/cash-movements/ombor'
+          : '/cash-movements'
   const { data } = await api.get(path, { params: query })
   return data
 }
@@ -350,8 +363,20 @@ export async function fetchCashPayableItems(agentId) {
   return data
 }
 
+export async function fetchCashWarehousePayableItems(warehouseId) {
+  const params = {}
+  if (warehouseId) params.warehouse_id = warehouseId
+  const { data } = await api.get('/cash-movements/payable-warehouse', { params })
+  return data
+}
+
 export async function fetchCashPayableDetail(params = {}) {
   const { data } = await api.get('/cash-movements/payable-detail', { params })
+  return data
+}
+
+export async function fetchCashWarehousePayableDetail(params = {}) {
+  const { data } = await api.get('/cash-movements/payable-warehouse-detail', { params })
   return data
 }
 
@@ -368,9 +393,16 @@ export async function createCashMovement(payload, scope) {
       ? '/cash-movements/kirim'
       : scope === 'chiqim'
         ? '/cash-movements/chiqim'
-        : '/cash-movements'
+        : scope === 'ombor'
+          ? '/cash-movements/ombor'
+          : '/cash-movements'
   const { data } = await api.post(path, payload)
   return data
+}
+
+export async function updateZayavka(id, payload) {
+  const { data } = await api.put(`/zayavkas/${id}`, payload)
+  return data.zayavka
 }
 
 export async function voidCashMovement(id) {
@@ -490,9 +522,10 @@ export async function deleteTrackingFile(id, path) {
   return data
 }
 
-export async function addTrackingExtraCost(id, amountUsd, comment) {
+export async function addTrackingExtraCost(id, amountUsd, amountCny, comment) {
   const { data } = await api.post(`/trackings/${id}/extra-costs`, {
-    amount_usd: Number(amountUsd),
+    amount_usd: Number(amountUsd) || 0,
+    amount_cny: Number(amountCny) || 0,
     comment: String(comment || '').trim(),
   })
   return data

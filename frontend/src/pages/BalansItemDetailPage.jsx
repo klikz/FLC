@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { fetchWarehouseBalanceItem } from '../services/api'
-import { formatCnyMasked, formatUsdMasked } from '../utils/money'
+import { formatCnyMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
 import {
   getExceptionCodeLabel,
   getExceptionStatusLabel,
@@ -254,7 +254,11 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
               </div>
               <div className="bid-cost-summary__item">
                 <span>O&apos;rtacha donasi</span>
-                <strong>{formatUsdMasked(costSummary.avg_unit_cost_usd, canViewMoney)}</strong>
+                <strong>
+                  {canViewMoney
+                    ? `${formatUsdMasked(costSummary.avg_unit_cost_usd, true)} / ${formatCnyMasked(costSummary.avg_unit_cost_cny, true)}`
+                    : MONEY_MASK}
+                </strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>Reja miqdor</span>
@@ -299,7 +303,11 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
                         <td>{row.shipped_quantity}</td>
                         <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
                         <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
-                        <td>{formatUsdMasked(row.unit_cost, canViewMoney)}</td>
+                        <td>
+                          {canViewMoney
+                            ? `${formatUsdMasked(row.unit_cost, true)} / ${formatCnyMasked(row.unit_cost_cny, true)}`
+                            : MONEY_MASK}
+                        </td>
                         <td>{Number(row.weight_kg || 0).toFixed(1)}</td>
                         <td>{Number(row.volume_m3 || 0).toFixed(2)}</td>
                         <td className="data-table__date">{formatDateTime(row.created_at)}</td>

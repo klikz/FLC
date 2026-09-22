@@ -30,6 +30,7 @@ type TrackingCargoLineInput struct {
 	CargoItemID     int64   `json:"cargo_item_id" binding:"required"`
 	ShippedQuantity float64 `json:"shipped_quantity" binding:"gte=0"`
 	AmountUSD       float64 `json:"amount_usd" binding:"gte=0"`
+	AmountCNY       float64 `json:"amount_cny" binding:"gte=0"`
 }
 
 type WarehouseException struct {

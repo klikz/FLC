@@ -11,10 +11,12 @@ import {
   uploadWarehouseTransferFiles,
 } from '../services/api'
 import ConfirmDialog from '../components/ConfirmDialog'
+import HarajatlarCard from '../components/HarajatlarCard'
 import TruckCapacityMeter from '../components/TruckCapacityMeter'
 import LoadSummaryStrip from '../components/LoadSummaryStrip'
 import { buildPricedCargoLines } from '../utils/cargoPricing'
-import { formatCnyApproxMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
+import { formatMoneyWithCny } from '../utils/agentReport'
+import { MONEY_MASK } from '../utils/money'
 
 function isImageFile(file) {
   return Boolean(file?.type?.startsWith('image/'))
@@ -66,7 +68,11 @@ function TransferToIchkiPage() {
     max_weight_kg: '20000',
     max_volume_m3: '80',
     amount_usd: '',
-    extra_costs_usd: '0',
+    amount_cny: '',
+    agent_amount_usd: '',
+    agent_amount_cny: '',
+    extra_costs_usd: '',
+    extra_costs_cny: '',
   })
   const [validationDialog, setValidationDialog] = useState({
     open: false,
@@ -105,9 +111,13 @@ function TransferToIchkiPage() {
   const maxWeightKg = Number(form.max_weight_kg) || 0
   const maxVolumeM3 = Number(form.max_volume_m3) || 0
   const freightUsd = form.amount_usd === '' ? 0 : Number(form.amount_usd)
+  const freightCny = form.amount_cny === '' ? 0 : Number(form.amount_cny)
+  const agentUsd = form.agent_amount_usd === '' ? 0 : Number(form.agent_amount_usd)
+  const agentCny = form.agent_amount_cny === '' ? 0 : Number(form.agent_amount_cny)
   const extraCostsUsd = form.extra_costs_usd === '' ? 0 : Number(form.extra_costs_usd)
-  const totalCostUsd = freightUsd + extraCostsUsd
-  const usdCnyRate = Number(chinaSettings.usd_cny_rate) || 0
+  const extraCostsCny = form.extra_costs_cny === '' ? 0 : Number(form.extra_costs_cny)
+  const totalCostUsd = freightUsd + agentUsd + extraCostsUsd
+  const totalCostCny = freightCny + agentCny + extraCostsCny
 
   const priced = useMemo(
     () =>
@@ -121,6 +131,18 @@ function TransferToIchkiPage() {
     [selectedItems, shippedQuantities, maxWeightKg, maxVolumeM3, totalCostUsd],
   )
 
+  const pricedCny = useMemo(
+    () =>
+      buildPricedCargoLines({
+        selectedItems,
+        shippedQuantities,
+        maxWeightKg,
+        maxVolumeM3,
+        totalAmount: totalCostCny,
+      }),
+    [selectedItems, shippedQuantities, maxWeightKg, maxVolumeM3, totalCostCny],
+  )
+
   const amountByBalanceId = useMemo(() => {
     const map = {}
     priced.lines.forEach((line) => {
@@ -128,6 +150,14 @@ function TransferToIchkiPage() {
     })
     return map
   }, [priced.lines])
+
+  const amountCnyByBalanceId = useMemo(() => {
+    const map = {}
+    pricedCny.lines.forEach((line) => {
+      map[line.id] = line.amount
+    })
+    return map
+  }, [pricedCny.lines])
 
   const transportPreviews = useMemo(
     () =>
@@ -298,11 +328,11 @@ function TransferToIchkiPage() {
       return showValidation('Yuk', 'Kamida bitta yukni tanlang')
     }
     if (canViewWarehouseCosts) {
-      if (form.amount_usd === '' || Number(form.amount_usd) < 0) {
-        return showValidation('Summa', 'Summa to‘g‘ri kiritilmagan')
+      if (totalCostUsd > 0 && !priced.summary.amountMatches) {
+        return showValidation('Summa', 'USD summa va mahsulotlar yig‘indisi mos emas')
       }
-      if (!priced.summary.amountMatches) {
-        return showValidation('Summa', 'Umumiy summa va mahsulotlar yig‘indisi mos emas')
+      if (totalCostCny > 0 && !pricedCny.summary.amountMatches) {
+        return showValidation('Summa', 'CNY summa va mahsulotlar yig‘indisi mos emas')
       }
     }
     if (priced.summary.weightOver) {
@@ -320,6 +350,7 @@ function TransferToIchkiPage() {
         balance_item_id: id,
         shipped_quantity: shipped,
         amount_usd: canViewWarehouseCosts ? Number(amountByBalanceId[id] || 0) : 0,
+        amount_cny: canViewWarehouseCosts ? Number(amountCnyByBalanceId[id] || 0) : 0,
         available,
         has_open_exception: Boolean(item?.has_open_exception),
       }
@@ -333,6 +364,7 @@ function TransferToIchkiPage() {
 
     setCreating(true)
     try {
+      const num = (v) => (v === '' || v == null ? 0 : Number(v) || 0)
       const selectedAgent = agents.find((item) => String(item.id) === String(form.agent_id))
       const transfer = await createWarehouseTransfer({
         from_warehouse_id: Number(fromWarehouseId),
@@ -345,17 +377,17 @@ function TransferToIchkiPage() {
         truck_profile: form.truck_profile,
         max_weight_kg: Number(form.max_weight_kg),
         max_volume_m3: Number(form.max_volume_m3),
-        amount_usd: canViewWarehouseCosts ? Number(form.amount_usd) || 0 : 0,
-        extra_costs_usd: canViewWarehouseCosts
-          ? form.extra_costs_usd === ''
-            ? 0
-            : Number(form.extra_costs_usd)
-          : 0,
-        usd_cny_rate: usdCnyRate,
-        lines: lines.map(({ balance_item_id, shipped_quantity, amount_usd }) => ({
+        amount_usd: canViewWarehouseCosts ? num(form.amount_usd) : 0,
+        amount_cny: canViewWarehouseCosts ? num(form.amount_cny) : 0,
+        extra_costs_usd: canViewWarehouseCosts ? num(form.extra_costs_usd) : 0,
+        extra_costs_cny: canViewWarehouseCosts ? num(form.extra_costs_cny) : 0,
+        agent_amount_usd: canViewWarehouseCosts ? num(form.agent_amount_usd) : 0,
+        agent_amount_cny: canViewWarehouseCosts ? num(form.agent_amount_cny) : 0,
+        lines: lines.map(({ balance_item_id, shipped_quantity, amount_usd, amount_cny }) => ({
           balance_item_id,
           shipped_quantity,
           amount_usd,
+          amount_cny,
         })),
       })
       if (transportDocs.length > 0) {
@@ -551,61 +583,19 @@ function TransferToIchkiPage() {
               </div>
             </div>
 
-            <div className="zayavka-form__section">
-              <div className="transfer-inline-row transfer-inline-row--summa">
-                <span className="transfer-inline-row__title">Summa</span>
-                <label className="transfer-inline-field transfer-inline-field--stack">
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    aria-label="Summa ($)"
-                    placeholder={canViewWarehouseCosts ? 'Summa ($)' : MONEY_MASK}
-                    value={canViewWarehouseCosts ? form.amount_usd : ''}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, amount_usd: event.target.value }))
-                    }
-                    required={canViewWarehouseCosts}
-                    disabled={!canViewWarehouseCosts}
-                  />
-                  {canViewWarehouseCosts && form.amount_usd !== '' && usdCnyRate > 0 ? (
-                    <span className="zayavka-form__hint">
-                      {formatCnyApproxMasked(form.amount_usd, usdCnyRate, true)}
-                    </span>
-                  ) : (
-                    <span className="zayavka-form__hint transfer-inline-field__hint-spacer">
-                      {canViewWarehouseCosts ? '\u00a0' : MONEY_MASK}
-                    </span>
-                  )}
-                </label>
-                <label className="transfer-inline-field transfer-inline-field--stack">
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    aria-label="Qo'shimcha xarajatlar ($)"
-                    placeholder={canViewWarehouseCosts ? "Qo'shimcha ($)" : MONEY_MASK}
-                    value={canViewWarehouseCosts ? form.extra_costs_usd : ''}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        extra_costs_usd: event.target.value,
-                      }))
-                    }
-                    disabled={!canViewWarehouseCosts}
-                  />
-                  {canViewWarehouseCosts && form.extra_costs_usd !== '' && usdCnyRate > 0 ? (
-                    <span className="zayavka-form__hint">
-                      {formatCnyApproxMasked(form.extra_costs_usd, usdCnyRate, true)}
-                    </span>
-                  ) : (
-                    <span className="zayavka-form__hint">
-                      {canViewWarehouseCosts ? "Tan narxga qo'shiladi" : MONEY_MASK}
-                    </span>
-                  )}
-                </label>
-              </div>
-            </div>
+            <HarajatlarCard
+              canView={canViewWarehouseCosts}
+              mask={MONEY_MASK}
+              values={{
+                amount_usd: form.amount_usd,
+                amount_cny: form.amount_cny,
+                agent_amount_usd: form.agent_amount_usd,
+                agent_amount_cny: form.agent_amount_cny,
+                extra_costs_usd: form.extra_costs_usd,
+                extra_costs_cny: form.extra_costs_cny,
+              }}
+              onChange={(next) => setForm((current) => ({ ...current, ...next }))}
+            />
 
             <div className="zayavka-form__section">
               <h2 className="section-subtitle">Hujjatlar</h2>
@@ -716,7 +706,7 @@ function TransferToIchkiPage() {
               amountMatches={priced.summary.amountMatches}
               showAmount
               canViewMoney={canViewWarehouseCosts}
-              usdCnyRate={usdCnyRate}
+              usdCnyRate={0}
             />
             <TruckCapacityMeter
               maxWeightKg={maxWeightKg}
@@ -755,7 +745,7 @@ function TransferToIchkiPage() {
                     <th>kg</th>
                     <th>m³</th>
                     <th>CW</th>
-                    <th>$</th>
+                    <th>$/¥</th>
                     <th>Jami tan</th>
                   </tr>
                 </thead>
@@ -765,10 +755,13 @@ function TransferToIchkiPage() {
                     const blocked = Boolean(item.has_open_exception)
                     const checked = !blocked && selectedIds.includes(item.id)
                     const pricedLine = priced.lines.find((line) => line.id === item.id)
+                    const pricedCnyLine = pricedCny.lines.find((line) => line.id === item.id)
                     const shipped = Number(shippedQuantities[item.id] ?? available)
                     const planned =
                       Number(item.planned_quantity) || Number(item.quantity) || 0
                     const ratio = planned > 0 ? shipped / planned : 0
+                    const lineUsd = pricedLine ? pricedLine.amount : 0
+                    const lineCny = pricedCnyLine ? pricedCnyLine.amount : 0
                     return (
                       <tr
                         key={item.id}
@@ -823,17 +816,18 @@ function TransferToIchkiPage() {
                         <td>{pricedLine ? pricedLine.cw.toFixed(3) : '—'}</td>
                         <td>
                           {canViewWarehouseCosts
-                            ? pricedLine
-                              ? pricedLine.amount.toFixed(2)
+                            ? checked
+                              ? formatMoneyWithCny(lineUsd, lineCny)
                               : '—'
                             : MONEY_MASK}
                         </td>
                         <td>
-                          {formatUsdMasked(
-                            (Number(item.total_cost_usd) || 0) +
-                              (pricedLine ? pricedLine.amount : 0),
-                            canViewWarehouseCosts,
-                          )}
+                          {canViewWarehouseCosts
+                            ? formatMoneyWithCny(
+                                (Number(item.total_cost_usd) || 0) + (checked ? lineUsd : 0),
+                                (Number(item.total_cost_cny) || 0) + (checked ? lineCny : 0),
+                              )
+                            : MONEY_MASK}
                         </td>
                       </tr>
                     )

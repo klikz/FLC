@@ -54,6 +54,8 @@ type CargoUnitCost struct {
 
 	UnitCost        float64 `json:"unit_cost"`
 
+	UnitCostCNY     float64 `json:"unit_cost_cny"`
+
 	WeightKg        float64 `json:"weight_kg"`
 
 	VolumeM3        float64 `json:"volume_m3"`

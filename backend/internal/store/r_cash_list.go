@@ -48,7 +48,7 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 	}
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, COALESCE(agent_ledger_entry_id, 0)
+		`SELECT id, COALESCE(agent_ledger_entry_id, 0), COALESCE(warehouse_ledger_entry_id, 0)
 		 FROM cash_movements
 		 WHERE voided_at IS NULL AND (id = $1 OR parent_movement_id = $1)
 		 FOR UPDATE`,
@@ -58,13 +58,14 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 		return models.CashMovement{}, err
 	}
 	type voidTarget struct {
-		ID       int64
-		LedgerID int64
+		ID         int64
+		LedgerID   int64
+		WhLedgerID int64
 	}
 	targets := make([]voidTarget, 0)
 	for rows.Next() {
 		var item voidTarget
-		if err := rows.Scan(&item.ID, &item.LedgerID); err != nil {
+		if err := rows.Scan(&item.ID, &item.LedgerID, &item.WhLedgerID); err != nil {
 			rows.Close()
 			return models.CashMovement{}, err
 		}
@@ -96,6 +97,15 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 				return models.CashMovement{}, err
 			}
 		}
+		if item.WhLedgerID > 0 {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE warehouse_ledger_entries SET voided_at = NOW(), voided_by = NULLIF($2, 0)
+				 WHERE id = $1 AND voided_at IS NULL`,
+				item.WhLedgerID, voidedBy,
+			); err != nil {
+				return models.CashMovement{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return models.CashMovement{}, err
@@ -109,6 +119,10 @@ func (r *Repo) ListCashMovements(ctx context.Context, filter CashMovementFilter)
 		return models.CashMovementsResponse{}, err
 	}
 	agents, err := r.ListAgents(ctx, "")
+	if err != nil {
+		return models.CashMovementsResponse{}, err
+	}
+	warehouses, err := r.ListWarehouses(ctx, "")
 	if err != nil {
 		return models.CashMovementsResponse{}, err
 	}
@@ -162,6 +176,25 @@ func (r *Repo) ListCashMovements(ctx context.Context, filter CashMovementFilter)
 		args = append(args, filter.AgentID)
 		argIndex++
 	}
+	if filter.WarehouseID > 0 {
+		query += fmt.Sprintf(` AND (
+			m.warehouse_id = $%d
+			OR (
+				m.tracking_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM trackings t
+					WHERE t.id = m.tracking_id AND t.warehouse_id = $%d
+				)
+			)
+			OR (
+				m.warehouse_transfer_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM warehouse_transfers wt
+					WHERE wt.id = m.warehouse_transfer_id AND wt.from_warehouse_id = $%d
+				)
+			)
+		)`, argIndex, argIndex, argIndex)
+		args = append(args, filter.WarehouseID)
+		argIndex++
+	}
 	if strings.TrimSpace(filter.From) != "" {
 		query += fmt.Sprintf(" AND m.created_at >= $%d::date", argIndex)
 		args = append(args, strings.TrimSpace(filter.From))
@@ -211,7 +244,7 @@ func (r *Repo) ListCashMovements(ctx context.Context, filter CashMovementFilter)
 	summary.ReceiverAdvances = full.ReceiverAdvances
 
 	return models.CashMovementsResponse{
-		Movements: movements, Summary: summary, Receivers: receivers, Agents: agents,
+		Movements: movements, Summary: summary, Receivers: receivers, Agents: agents, Warehouses: warehouses,
 	}, nil
 }
 
@@ -247,15 +280,19 @@ func (r *Repo) buildAdvanceSummary(ctx context.Context) (models.CashMovementSumm
 
 	recvRows, err := r.store.db.QueryContext(ctx,
 		`SELECT recv.id, recv.name,
-		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind = $2 THEN -m.amount_usd ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_cny WHEN m.kind = $2 THEN -m.amount_cny ELSE 0 END), 0)
+		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind IN ($2, $3, $4) THEN -m.amount_usd ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_cny WHEN m.kind IN ($2, $3, $4) THEN -m.amount_cny ELSE 0 END), 0)
 		 FROM receivers recv
-		 LEFT JOIN cash_movements m ON m.receiver_id = recv.id AND m.voided_at IS NULL AND m.kind IN ($1, $2)
+		 LEFT JOIN cash_movements m ON m.receiver_id = recv.id AND m.voided_at IS NULL AND m.kind IN ($1, $2, $3, $4)
 		 WHERE recv.deleted_at IS NULL
 		 GROUP BY recv.id, recv.name
-		 HAVING ABS(COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind = $2 THEN -m.amount_usd ELSE 0 END), 0)) > 0.004
+		 HAVING GREATEST(COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind IN ($2, $3, $4) THEN -m.amount_usd ELSE 0 END), 0), 0) > 0.004
+		     OR GREATEST(COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_cny WHEN m.kind IN ($2, $3, $4) THEN -m.amount_cny ELSE 0 END), 0), 0) > 0.004
 		 ORDER BY recv.name`,
-		models.CashKindReceiverAdvanceIn, models.CashKindReceiverAdvanceApply,
+		models.CashKindReceiverAdvanceIn,
+		models.CashKindReceiverAdvanceApply,
+		models.CashKindReceiverTrackingIn,
+		models.CashKindReceiverCrossSettle,
 	)
 	if err != nil {
 		return summary, err
@@ -266,7 +303,11 @@ func (r *Repo) buildAdvanceSummary(ctx context.Context) (models.CashMovementSumm
 		if err := recvRows.Scan(&item.ID, &item.Name, &item.BalanceUSD, &item.BalanceCNY); err != nil {
 			return summary, err
 		}
-		item.BalanceUSD, item.BalanceCNY = roundMoney(item.BalanceUSD), roundMoney(item.BalanceCNY)
+		item.BalanceUSD = leftoverAdvance(item.BalanceUSD, 0)
+		item.BalanceCNY = leftoverAdvance(item.BalanceCNY, 0)
+		if item.BalanceUSD <= 0.004 && item.BalanceCNY <= 0.004 {
+			continue
+		}
 		summary.ReceiverAdvances = append(summary.ReceiverAdvances, item)
 	}
 	summary.BalanceUSD, summary.BalanceCNY = cashRegisterFromReceiverAdvances(summary.ReceiverAdvances)
@@ -283,9 +324,23 @@ func sumPayableUnpaidTotals(items []models.CashPayableItem) (usd, cny float64) {
 	return roundMoney(usd), roundMoney(cny)
 }
 
+// sumAgentPayableUnpaidTotals: chiqim jami = agent qoldig'i (musbat).
+func sumAgentPayableUnpaidTotals(items []models.CashPayableItem) (usd, cny float64) {
+	for _, item := range items {
+		if item.AgentRemainingUSD > 0.004 {
+			usd += item.AgentRemainingUSD
+		}
+		if item.AgentRemainingCNY > 0.004 {
+			cny += item.AgentRemainingCNY
+		}
+	}
+	return roundMoney(usd), roundMoney(cny)
+}
+
 // cashPayableItemOpen: To'lanmagan jadvalida faqat musbat mijoz yoki agent qarz.
-func cashPayableItemOpen(remainingUSD, agentRemainingUSD float64) bool {
-	return remainingUSD > 0.004 || agentRemainingUSD > 0.004
+func cashPayableItemOpen(remainingUSD, agentRemainingUSD, remainingCNY, agentRemainingCNY float64) bool {
+	return remainingUSD > 0.004 || agentRemainingUSD > 0.004 ||
+		remainingCNY > 0.004 || agentRemainingCNY > 0.004
 }
 
 // cashRegisterFromReceiverAdvances: kassa = faqat musbat mijoz floatlari yig'indisi.
@@ -302,20 +357,24 @@ func cashRegisterFromReceiverAdvances(advances []models.PartyAdvanceBalance) (us
 }
 
 // receiverNetBalance: musbat = kredit, manfiy = qarz.
-// balance = advance_net − tracking_in (har bir mijoz to'lovi balansni kamaytiradi).
+// balance = (advance_in − apply) − tracking_in. Oldindan ko‘rsatkichi leftoverAdvance.
 func receiverNetBalance(advanceUSD, advanceCNY, trackingInUSD, trackingInCNY float64) (balUSD, balCNY float64) {
 	return roundMoney(advanceUSD - trackingInUSD), roundMoney(advanceCNY - trackingInCNY)
 }
 
 func (r *Repo) getReceiverAdvanceBalance(ctx context.Context, receiverID int64) (usd, cny float64, err error) {
 	err = r.store.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(CASE WHEN kind = $2 THEN amount_usd WHEN kind = $3 THEN -amount_usd ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN kind = $2 THEN amount_cny WHEN kind = $3 THEN -amount_cny ELSE 0 END), 0)
+		`SELECT COALESCE(SUM(CASE WHEN kind = $2 THEN amount_usd WHEN kind IN ($3, $4, $5) THEN -amount_usd ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN kind = $2 THEN amount_cny WHEN kind IN ($3, $4, $5) THEN -amount_cny ELSE 0 END), 0)
 		 FROM cash_movements
-		 WHERE receiver_id = $1 AND voided_at IS NULL AND kind IN ($2, $3)`,
-		receiverID, models.CashKindReceiverAdvanceIn, models.CashKindReceiverAdvanceApply,
+		 WHERE receiver_id = $1 AND voided_at IS NULL AND kind IN ($2, $3, $4, $5)`,
+		receiverID,
+		models.CashKindReceiverAdvanceIn,
+		models.CashKindReceiverAdvanceApply,
+		models.CashKindReceiverTrackingIn,
+		models.CashKindReceiverCrossSettle,
 	).Scan(&usd, &cny)
-	return roundMoney(usd), roundMoney(cny), err
+	return leftoverAdvance(usd, 0), leftoverAdvance(cny, 0), err
 }
 
 // getReceiverCashExposure: balans = advance_net − tracking_in.
@@ -341,10 +400,10 @@ func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.
 		FROM (
 			SELECT 'tracking'::text AS kind, t.id AS id,
 			       COALESCE(NULLIF(btrim(t.car_number), ''), 'Tracking #' || t.id::text) AS label,
-			       e.amount_usd AS charged_usd, COALESCE(cp.paid_usd, 0) AS paid_usd,
-			       round((e.amount_usd - COALESCE(cp.paid_usd, 0))::numeric, 2)::float8 AS remaining_usd,
-			       e.amount_cny AS charged_cny, COALESCE(cp.paid_cny, 0) AS paid_cny,
-			       round((e.amount_cny - COALESCE(cp.paid_cny, 0))::numeric, 2)::float8 AS remaining_cny,
+			       e.amount_usd AS charged_usd, COALESCE(ap.paid_usd, 0) AS paid_usd,
+			       round((e.amount_usd - COALESCE(ap.paid_usd, 0))::numeric, 2)::float8 AS remaining_usd,
+			       e.amount_cny AS charged_cny, COALESCE(ap.paid_cny, 0) AS paid_cny,
+			       round((e.amount_cny - COALESCE(ap.paid_cny, 0))::numeric, 2)::float8 AS remaining_cny,
 			       round((e.amount_usd - COALESCE(ap.paid_usd, 0))::numeric, 2)::float8 AS agent_remaining_usd,
 			       round((e.amount_cny - COALESCE(ap.paid_cny, 0))::numeric, 2)::float8 AS agent_remaining_cny,
 			       COALESCE(e.zayavka_id, t.zayavka_id, 0) AS zayavka_id,
@@ -357,19 +416,9 @@ func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.
 			LEFT JOIN zayavkas z ON z.id = COALESCE(e.zayavka_id, t.zayavka_id)
 			LEFT JOIN (
 				SELECT tracking_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
-				FROM cash_movements
+				FROM agent_ledger_entries
 				WHERE voided_at IS NULL AND tracking_id IS NOT NULL
-				  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply')
-				GROUP BY tracking_id
-			) cp ON cp.tracking_id = e.tracking_id
-			LEFT JOIN (
-				SELECT tracking_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
-				FROM cash_movements
-				WHERE voided_at IS NULL AND tracking_id IS NOT NULL
-				  AND kind IN (
-				    'receiver_tracking_in', 'receiver_advance_apply',
-				    'agent_payment_out', 'agent_advance_apply'
-				  )
+				  AND entry_type = 'agent_payment' AND direction = 'minus'
 				GROUP BY tracking_id
 			) ap ON ap.tracking_id = e.tracking_id
 			WHERE ($1::bigint = 0 OR e.agent_id = $1) AND e.entry_type = 'tracking_charge'
@@ -377,10 +426,10 @@ func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.
 			UNION ALL
 			SELECT 'transfer'::text AS kind, wt.id AS id,
 			       COALESCE(NULLIF(btrim(wt.car_number), ''), 'Transfer #' || wt.id::text) AS label,
-			       e.amount_usd, COALESCE(cp.paid_usd, 0),
-			       round((e.amount_usd - COALESCE(cp.paid_usd, 0))::numeric, 2)::float8,
-			       e.amount_cny, COALESCE(cp.paid_cny, 0),
-			       round((e.amount_cny - COALESCE(cp.paid_cny, 0))::numeric, 2)::float8,
+			       e.amount_usd, COALESCE(ap.paid_usd, 0),
+			       round((e.amount_usd - COALESCE(ap.paid_usd, 0))::numeric, 2)::float8,
+			       e.amount_cny, COALESCE(ap.paid_cny, 0),
+			       round((e.amount_cny - COALESCE(ap.paid_cny, 0))::numeric, 2)::float8,
 			       round((e.amount_usd - COALESCE(ap.paid_usd, 0))::numeric, 2)::float8,
 			       round((e.amount_cny - COALESCE(ap.paid_cny, 0))::numeric, 2)::float8,
 			       COALESCE(e.zayavka_id, 0), COALESCE(z.general_name, ''),
@@ -391,25 +440,16 @@ func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.
 			LEFT JOIN zayavkas z ON z.id = e.zayavka_id
 			LEFT JOIN (
 				SELECT warehouse_transfer_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
-				FROM cash_movements
+				FROM agent_ledger_entries
 				WHERE voided_at IS NULL AND warehouse_transfer_id IS NOT NULL
-				  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply')
-				GROUP BY warehouse_transfer_id
-			) cp ON cp.warehouse_transfer_id = e.warehouse_transfer_id
-			LEFT JOIN (
-				SELECT warehouse_transfer_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
-				FROM cash_movements
-				WHERE voided_at IS NULL AND warehouse_transfer_id IS NOT NULL
-				  AND kind IN (
-				    'receiver_tracking_in', 'receiver_advance_apply',
-				    'agent_payment_out', 'agent_advance_apply'
-				  )
+				  AND entry_type = 'agent_payment' AND direction = 'minus'
 				GROUP BY warehouse_transfer_id
 			) ap ON ap.warehouse_transfer_id = e.warehouse_transfer_id
 			WHERE ($1::bigint = 0 OR e.agent_id = $1) AND e.entry_type = 'transfer_charge'
 			  AND e.voided_at IS NULL AND e.warehouse_transfer_id IS NOT NULL
 		) items
 		WHERE remaining_usd > 0.004 OR agent_remaining_usd > 0.004
+		   OR remaining_cny > 0.004 OR agent_remaining_cny > 0.004
 		ORDER BY sort_at DESC, kind, id DESC`
 	rows, err := r.store.db.QueryContext(ctx, query, agentID)
 	if err != nil {
@@ -433,8 +473,117 @@ func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.
 	if err := rows.Err(); err != nil {
 		return models.CashPayableResponse{}, err
 	}
+	unpaidUSD, unpaidCNY := sumAgentPayableUnpaidTotals(items)
+	clients, err := r.listPayableClients(ctx, models.CashSettleSideAgent)
+	if err != nil {
+		return models.CashPayableResponse{}, err
+	}
+	attachPayableClients(items, clients)
+	return models.CashPayableResponse{
+		Items: items, UnpaidTotalUSD: unpaidUSD, UnpaidTotalCNY: unpaidCNY,
+	}, nil
+}
+
+func (r *Repo) ListCashWarehousePayableItems(ctx context.Context, warehouseID int64) (models.CashPayableResponse, error) {
+	query := `
+		SELECT kind, id, label, charged_usd, paid_usd, remaining_usd,
+		       charged_cny, paid_cny, remaining_cny,
+		       warehouse_remaining_usd, warehouse_remaining_cny,
+		       zayavka_id, zayavka_name, warehouse_id, warehouse_name
+		FROM (
+			SELECT 'tracking'::text AS kind, t.id AS id,
+			       COALESCE(NULLIF(btrim(t.car_number), ''), 'Tracking #' || t.id::text) AS label,
+			       e.amount_usd AS charged_usd, COALESCE(cp.paid_usd, 0) AS paid_usd,
+			       round((e.amount_usd - COALESCE(cp.paid_usd, 0))::numeric, 2)::float8 AS remaining_usd,
+			       e.amount_cny AS charged_cny, COALESCE(cp.paid_cny, 0) AS paid_cny,
+			       round((e.amount_cny - COALESCE(cp.paid_cny, 0))::numeric, 2)::float8 AS remaining_cny,
+			       round((e.amount_usd - COALESCE(wp.paid_usd, 0))::numeric, 2)::float8 AS warehouse_remaining_usd,
+			       round((e.amount_cny - COALESCE(wp.paid_cny, 0))::numeric, 2)::float8 AS warehouse_remaining_cny,
+			       COALESCE(e.zayavka_id, t.zayavka_id, 0) AS zayavka_id,
+			       COALESCE(z.general_name, '') AS zayavka_name,
+			       e.warehouse_id AS warehouse_id, COALESCE(w.name, '') AS warehouse_name,
+			       e.created_at AS sort_at
+			FROM warehouse_ledger_entries e
+			JOIN trackings t ON t.id = e.tracking_id
+			JOIN warehouses w ON w.id = e.warehouse_id
+			LEFT JOIN zayavkas z ON z.id = COALESCE(e.zayavka_id, t.zayavka_id)
+			LEFT JOIN (
+				SELECT tracking_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
+				FROM cash_movements
+				WHERE voided_at IS NULL AND tracking_id IS NOT NULL
+				  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply', 'receiver_cross_settle')
+				GROUP BY tracking_id
+			) cp ON cp.tracking_id = e.tracking_id
+			LEFT JOIN (
+				SELECT tracking_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
+				FROM warehouse_ledger_entries
+				WHERE voided_at IS NULL AND tracking_id IS NOT NULL
+				  AND entry_type = 'warehouse_payment' AND direction = 'minus'
+				GROUP BY tracking_id
+			) wp ON wp.tracking_id = e.tracking_id
+			WHERE ($1::bigint = 0 OR e.warehouse_id = $1)
+			  AND e.entry_type IN ('warehouse_tracking_charge', 'warehouse_extra_charge')
+			  AND e.voided_at IS NULL AND e.tracking_id IS NOT NULL
+			UNION ALL
+			SELECT 'transfer'::text AS kind, wt.id AS id,
+			       COALESCE(NULLIF(btrim(wt.car_number), ''), 'Transfer #' || wt.id::text) AS label,
+			       e.amount_usd, COALESCE(cp.paid_usd, 0),
+			       round((e.amount_usd - COALESCE(cp.paid_usd, 0))::numeric, 2)::float8,
+			       e.amount_cny, COALESCE(cp.paid_cny, 0),
+			       round((e.amount_cny - COALESCE(cp.paid_cny, 0))::numeric, 2)::float8,
+			       round((e.amount_usd - COALESCE(wp.paid_usd, 0))::numeric, 2)::float8,
+			       round((e.amount_cny - COALESCE(wp.paid_cny, 0))::numeric, 2)::float8,
+			       COALESCE(e.zayavka_id, 0), COALESCE(z.general_name, ''),
+			       e.warehouse_id, COALESCE(w.name, ''), e.created_at
+			FROM warehouse_ledger_entries e
+			JOIN warehouse_transfers wt ON wt.id = e.warehouse_transfer_id
+			JOIN warehouses w ON w.id = e.warehouse_id
+			LEFT JOIN zayavkas z ON z.id = e.zayavka_id
+			LEFT JOIN (
+				SELECT warehouse_transfer_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
+				FROM cash_movements
+				WHERE voided_at IS NULL AND warehouse_transfer_id IS NOT NULL
+				  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply', 'receiver_cross_settle')
+				GROUP BY warehouse_transfer_id
+			) cp ON cp.warehouse_transfer_id = e.warehouse_transfer_id
+			LEFT JOIN (
+				SELECT warehouse_transfer_id, SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
+				FROM warehouse_ledger_entries
+				WHERE voided_at IS NULL AND warehouse_transfer_id IS NOT NULL
+				  AND entry_type = 'warehouse_payment' AND direction = 'minus'
+				GROUP BY warehouse_transfer_id
+			) wp ON wp.warehouse_transfer_id = e.warehouse_transfer_id
+			WHERE ($1::bigint = 0 OR e.warehouse_id = $1)
+			  AND e.entry_type IN ('warehouse_transfer_charge', 'warehouse_extra_charge')
+			  AND e.voided_at IS NULL AND e.warehouse_transfer_id IS NOT NULL
+		) items
+		WHERE remaining_usd > 0.004 OR warehouse_remaining_usd > 0.004
+		   OR remaining_cny > 0.004 OR warehouse_remaining_cny > 0.004
+		ORDER BY sort_at DESC, kind, id DESC`
+	rows, err := r.store.db.QueryContext(ctx, query, warehouseID)
+	if err != nil {
+		return models.CashPayableResponse{}, err
+	}
+	defer rows.Close()
+	items := make([]models.CashPayableItem, 0)
+	for rows.Next() {
+		var item models.CashPayableItem
+		if err := rows.Scan(
+			&item.Kind, &item.ID, &item.Label, &item.ChargedUSD, &item.PaidUSD, &item.RemainingUSD,
+			&item.ChargedCNY, &item.PaidCNY, &item.RemainingCNY,
+			&item.WarehouseRemainingUSD, &item.WarehouseRemainingCNY,
+			&item.ZayavkaID, &item.ZayavkaName,
+			&item.WarehouseID, &item.WarehouseName,
+		); err != nil {
+			return models.CashPayableResponse{}, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return models.CashPayableResponse{}, err
+	}
 	unpaidUSD, unpaidCNY := sumPayableUnpaidTotals(items)
-	clients, err := r.listAllPayableClients(ctx)
+	clients, err := r.listPayableClients(ctx, models.CashSettleSideWarehouse)
 	if err != nil {
 		return models.CashPayableResponse{}, err
 	}
@@ -469,14 +618,14 @@ func (r *Repo) ListCashReceiverUnpaidItems(ctx context.Context, receiverID int64
 			       SUM(amount_usd) AS paid_usd, SUM(amount_cny) AS paid_cny
 			FROM cash_movements
 			WHERE voided_at IS NULL AND tracking_id IS NOT NULL AND receiver_id IS NOT NULL
-			  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply')
+			  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply', 'receiver_cross_settle')
 			GROUP BY tracking_id, receiver_id
 			UNION ALL
 			SELECT 'transfer', warehouse_transfer_id, receiver_id,
 			       SUM(amount_usd), SUM(amount_cny)
 			FROM cash_movements
 			WHERE voided_at IS NULL AND warehouse_transfer_id IS NOT NULL AND receiver_id IS NOT NULL
-			  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply')
+			  AND kind IN ('receiver_tracking_in', 'receiver_advance_apply', 'receiver_cross_settle')
 			GROUP BY warehouse_transfer_id, receiver_id
 		)
 		SELECT kind, id, label, charged_usd, paid_usd, remaining_usd,
@@ -499,24 +648,19 @@ func (r *Repo) ListCashReceiverUnpaidItems(ctx context.Context, receiverID int64
 			       src.sort_at
 			FROM cargo c
 			JOIN (
-				SELECT 'tracking'::text AS kind, t.id, e.created_at AS sort_at,
+				SELECT 'tracking'::text AS kind, t.id, t.created_at AS sort_at,
 				       COALESCE(NULLIF(btrim(t.car_number), ''), 'Tracking #' || t.id::text) AS label
 				FROM trackings t
-				JOIN agent_ledger_entries e ON e.tracking_id = t.id
-				  AND e.entry_type = 'tracking_charge' AND e.voided_at IS NULL
 				UNION ALL
-				SELECT 'transfer', wt.id, e.created_at,
+				SELECT 'transfer', wt.id, wt.created_at,
 				       COALESCE(NULLIF(btrim(wt.car_number), ''), 'Transfer #' || wt.id::text)
 				FROM warehouse_transfers wt
-				JOIN agent_ledger_entries e ON e.warehouse_transfer_id = wt.id
-				  AND e.entry_type = 'transfer_charge' AND e.voided_at IS NULL
 			) src ON src.kind = c.kind AND src.id = c.source_id
 			JOIN receivers recv ON recv.id = c.receiver_id
 			LEFT JOIN paid p ON p.kind = c.kind AND p.source_id = c.source_id AND p.receiver_id = c.receiver_id
 			LEFT JOIN zayavkas z ON z.id = c.zayavka_id
 			WHERE ($1::bigint = 0 OR c.receiver_id = $1)
 		) items
-		WHERE remaining_usd > 0.004
 		ORDER BY sort_at DESC, id DESC, receiver_id`
 	rows, err := r.store.db.QueryContext(ctx, query, receiverID)
 	if err != nil {
@@ -538,10 +682,7 @@ func (r *Repo) ListCashReceiverUnpaidItems(ctx context.Context, receiverID int64
 	if err := rows.Err(); err != nil {
 		return models.CashPayableResponse{}, err
 	}
-	unpaidUSD, unpaidCNY := sumPayableUnpaidTotals(items)
-	resp := models.CashPayableResponse{
-		Items: items, UnpaidTotalUSD: unpaidUSD, UnpaidTotalCNY: unpaidCNY,
-	}
+	resp := models.CashPayableResponse{Items: items}
 	parties, err := r.listReceiverParties(ctx)
 	if err != nil {
 		return models.CashPayableResponse{}, err
@@ -556,7 +697,75 @@ func (r *Repo) ListCashReceiverUnpaidItems(ctx context.Context, receiverID int64
 	} else {
 		resp.Parties = parties
 	}
+	if err := r.attachWarehouseRemainingToPayableItems(ctx, resp.Items); err != nil {
+		return models.CashPayableResponse{}, err
+	}
+	if err := r.attachAgentRemainingToPayableItems(ctx, resp.Items); err != nil {
+		return models.CashPayableResponse{}, err
+	}
+	open := make([]models.CashPayableItem, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		if cashPayableItemOpen(
+			item.RemainingUSD, item.AgentRemainingUSD, item.RemainingCNY, item.AgentRemainingCNY,
+		) || item.WarehouseRemainingUSD > 0.004 || item.WarehouseRemainingCNY > 0.004 {
+			open = append(open, item)
+		}
+	}
+	resp.Items = open
+	resp.UnpaidTotalUSD, resp.UnpaidTotalCNY = sumPayableUnpaidTotals(open)
 	return resp, nil
+}
+
+func (r *Repo) attachWarehouseRemainingToPayableItems(ctx context.Context, items []models.CashPayableItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	whPayables, err := r.ListCashWarehousePayableItems(ctx, 0)
+	if err != nil {
+		return err
+	}
+	byKey := make(map[string]models.CashPayableItem, len(whPayables.Items))
+	for _, item := range whPayables.Items {
+		byKey[payableClientKey(item.Kind, item.ID)] = item
+	}
+	for i := range items {
+		if wh, ok := byKey[payableClientKey(items[i].Kind, items[i].ID)]; ok {
+			items[i].WarehouseID = wh.WarehouseID
+			items[i].WarehouseName = wh.WarehouseName
+			items[i].WarehouseRemainingUSD = wh.WarehouseRemainingUSD
+			items[i].WarehouseRemainingCNY = wh.WarehouseRemainingCNY
+			if items[i].ChargedUSD == 0 && wh.ChargedUSD > 0 {
+				items[i].ChargedUSD = wh.ChargedUSD
+			}
+			if items[i].ChargedCNY == 0 && wh.ChargedCNY > 0 {
+				items[i].ChargedCNY = wh.ChargedCNY
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Repo) attachAgentRemainingToPayableItems(ctx context.Context, items []models.CashPayableItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	agentPayables, err := r.ListCashPayableItems(ctx, 0)
+	if err != nil {
+		return err
+	}
+	byKey := make(map[string]models.CashPayableItem, len(agentPayables.Items))
+	for _, item := range agentPayables.Items {
+		byKey[payableClientKey(item.Kind, item.ID)] = item
+	}
+	for i := range items {
+		if ag, ok := byKey[payableClientKey(items[i].Kind, items[i].ID)]; ok {
+			items[i].AgentID = ag.AgentID
+			items[i].AgentName = ag.AgentName
+			items[i].AgentRemainingUSD = ag.AgentRemainingUSD
+			items[i].AgentRemainingCNY = ag.AgentRemainingCNY
+		}
+	}
+	return nil
 }
 
 func (r *Repo) getCashMovement(ctx context.Context, id int64) (models.CashMovement, error) {
@@ -569,17 +778,21 @@ func (r *Repo) getCashMovement(ctx context.Context, id int64) (models.CashMoveme
 }
 
 func cashMovementSelectSQL() string {
-	return `SELECT m.id, COALESCE(m.kind, ''), m.direction, m.amount_usd, m.usd_cny_rate, m.amount_cny,
+	return `SELECT m.id, COALESCE(m.kind, ''), m.direction, COALESCE(m.currency, 'USD'),
+	               m.amount_usd, m.usd_cny_rate, m.amount_cny,
 	               COALESCE(m.receiver_id, 0), COALESCE(recv.name, ''),
 	               COALESCE(m.agent_id, 0), COALESCE(a.name, ''),
+	               COALESCE(m.warehouse_id, 0), COALESCE(w.name, ''),
 	               COALESCE(m.zayavka_id, 0), COALESCE(z.general_name, ''),
 	               COALESCE(m.tracking_id, 0), COALESCE(m.warehouse_transfer_id, 0),
-	               COALESCE(m.agent_ledger_entry_id, 0), COALESCE(m.parent_movement_id, 0),
+	               COALESCE(m.agent_ledger_entry_id, 0), COALESCE(m.warehouse_ledger_entry_id, 0),
+	               COALESCE(m.parent_movement_id, 0),
 	               COALESCE(m.comment, ''), COALESCE(m.created_by, 0), COALESCE(cu.username, ''),
 	               m.created_at, m.voided_at, COALESCE(m.voided_by, 0), COALESCE(vu.username, '')
 	        FROM cash_movements m
 	        LEFT JOIN receivers recv ON recv.id = m.receiver_id
 	        LEFT JOIN agents a ON a.id = m.agent_id
+	        LEFT JOIN warehouses w ON w.id = m.warehouse_id
 	        LEFT JOIN zayavkas z ON z.id = m.zayavka_id
 	        LEFT JOIN users cu ON cu.id = m.created_by
 	        LEFT JOIN users vu ON vu.id = m.voided_by`
@@ -594,10 +807,12 @@ func scanCashMovement(row cashMovementScanner) (models.CashMovement, error) {
 	var createdAt time.Time
 	var voidedAt sql.NullTime
 	if err := row.Scan(
-		&item.ID, &item.Kind, &item.Direction, &item.AmountUSD, &item.UsdCnyRate, &item.AmountCNY,
+		&item.ID, &item.Kind, &item.Direction, &item.Currency,
+		&item.AmountUSD, &item.UsdCnyRate, &item.AmountCNY,
 		&item.ReceiverID, &item.ReceiverName, &item.AgentID, &item.AgentName,
+		&item.WarehouseID, &item.WarehouseName,
 		&item.ZayavkaID, &item.ZayavkaName, &item.TrackingID, &item.WarehouseTransferID,
-		&item.AgentLedgerEntryID, &item.ParentMovementID, &item.Comment,
+		&item.AgentLedgerEntryID, &item.WarehouseLedgerEntryID, &item.ParentMovementID, &item.Comment,
 		&item.CreatedBy, &item.CreatedByUsername, &createdAt, &voidedAt,
 		&item.VoidedBy, &item.VoidedByUsername,
 	); err != nil {

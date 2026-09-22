@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -104,6 +105,54 @@ func (s *ServerModel) CreateZayavka(c *gin.Context) {
 		return
 	}
 
+	c.JSON(http.StatusOK, gin.H{"zayavka": zayavka})
+}
+
+func (s *ServerModel) UpdateZayavka(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	var request models.CreateZayavkaRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	request.Type = strings.TrimSpace(request.Type)
+	request.GeneralName = strings.TrimSpace(request.GeneralName)
+	request.SupplierName = strings.TrimSpace(request.SupplierName)
+	request.ReceiverName = strings.TrimSpace(request.ReceiverName)
+	if request.GeneralName == "" || request.SupplierName == "" || request.ReceiverName == "" ||
+		request.RegionID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	ok, err := s.Store.Repo().YurTypeExistsByName(c.Request.Context(), request.Type)
+	if err != nil {
+		s.abortDB(c, err)
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "yur type not found"})
+		return
+	}
+	zayavka, err := s.Store.Repo().UpdateZayavka(c.Request.Context(), id, request)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrZayavkaNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "zayavka not found"})
+		case errors.Is(err, store.ErrZayavkaLocked):
+			c.JSON(http.StatusConflict, gin.H{"error": "zayavka locked after loading started"})
+		case errors.Is(err, sql.ErrNoRows):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "measurement unit or region not found"})
+		case errors.Is(err, store.ErrInvalidCargoReadyAt):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cargo ready at"})
+		default:
+			s.abortDB(c, err)
+		}
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"zayavka": zayavka})
 }
 

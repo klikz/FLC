@@ -31,9 +31,13 @@ type Tracking struct {
 	CarNumber              string  `json:"car_number"`
 	AmountUSD              float64 `json:"amount_usd"`
 	ExtraCostsUSD          float64 `json:"extra_costs_usd"`
-	UsdCnyRate             float64 `json:"usd_cny_rate"`
+	UsdCnyRate             float64 `json:"usd_cny_rate,omitempty"`
 	AmountCNY              float64 `json:"amount_cny"`
 	ExtraCostsCNY          float64 `json:"extra_costs_cny"`
+	Currency               string  `json:"currency,omitempty"`
+	AgentAmountUSD         float64 `json:"agent_amount_usd,omitempty"`
+	AgentAmountCNY         float64 `json:"agent_amount_cny,omitempty"`
+	AgentCurrency          string  `json:"agent_currency,omitempty"`
 	CreatedBy              int64   `json:"created_by,omitempty"`
 	CreatedAt              string  `json:"created_at,omitempty"`
 	HasOpenException       bool    `json:"has_open_exception,omitempty"`
@@ -80,7 +84,8 @@ type TrackingExtraCostEntry struct {
 }
 
 type AddTrackingExtraCostRequest struct {
-	AmountUSD float64 `json:"amount_usd" binding:"required,gt=0"`
+	AmountUSD float64 `json:"amount_usd" binding:"gte=0"`
+	AmountCNY float64 `json:"amount_cny" binding:"gte=0"`
 	Comment   string  `json:"comment" binding:"required"`
 }
 
@@ -92,7 +97,11 @@ type CreateTrackingRequest struct {
 	ExpectedArrivalDate string                   `json:"expected_arrival_date" binding:"required"`
 	CarNumber           string                   `json:"car_number" binding:"required"`
 	AmountUSD           float64                  `json:"amount_usd" binding:"gte=0"`
+	AmountCNY           float64                  `json:"amount_cny" binding:"gte=0"`
 	ExtraCostsUSD       float64                  `json:"extra_costs_usd" binding:"gte=0"`
+	ExtraCostsCNY       float64                  `json:"extra_costs_cny" binding:"gte=0"`
+	AgentAmountUSD      float64                  `json:"agent_amount_usd" binding:"gte=0"`
+	AgentAmountCNY      float64                  `json:"agent_amount_cny" binding:"gte=0"`
 	UsdCnyRate          float64                  `json:"usd_cny_rate" binding:"gte=0"`
 	CargoItems          []TrackingCargoLineInput `json:"cargo_items" binding:"required,min=1"`
 }

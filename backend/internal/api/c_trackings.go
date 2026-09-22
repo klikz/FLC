@@ -329,7 +329,7 @@ func (s *ServerModel) AddTrackingExtraCost(c *gin.Context) {
 		return
 	}
 	request.Comment = strings.TrimSpace(request.Comment)
-	if request.AmountUSD <= 0 || request.Comment == "" {
+	if (request.AmountUSD <= 0.004 && request.AmountCNY <= 0.004) || request.Comment == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
@@ -345,6 +345,7 @@ func (s *ServerModel) AddTrackingExtraCost(c *gin.Context) {
 		c.Request.Context(),
 		id,
 		request.AmountUSD,
+		request.AmountCNY,
 		request.Comment,
 		createdBy,
 	)

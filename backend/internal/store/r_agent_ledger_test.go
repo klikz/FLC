@@ -63,19 +63,9 @@ func TestSummarizeAgentLedger(t *testing.T) {
 	}
 }
 
-func TestMoneySnapshot(t *testing.T) {
+func TestMoneyPairExclusive(t *testing.T) {
 	t.Parallel()
-
-	usd, rate, cny, err := moneySnapshot(100, 0, 7.2)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if usd != 100 || rate != 7.2 || cny != 720 {
-		t.Fatalf("unexpected snapshot: usd=%v rate=%v cny=%v", usd, rate, cny)
-	}
-
-	_, _, _, err = moneySnapshot(10, 0, 0)
-	if !errors.Is(err, ErrInvalidFxRate) {
-		t.Fatalf("expected ErrInvalidFxRate, got %v", err)
+	if _, _, _, err := moneyPair(1, 1); err == nil {
+		t.Fatal("expected error when both set")
 	}
 }

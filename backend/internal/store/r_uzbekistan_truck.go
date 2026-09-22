@@ -57,15 +57,17 @@ func (r *Repo) addCargoCostDetailAndAggregateTx(
 	shippedQuantity, amountUSD, usdCnyRate, amountCNY, weightKg, volumeM3 float64,
 ) error {
 	unitCost := 0.0
+	unitCostCNY := 0.0
 	if shippedQuantity > 0 {
 		unitCost = amountUSD / shippedQuantity
+		unitCostCNY = amountCNY / shippedQuantity
 	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO cargo_unit_costs (
 			cargo_item_id, agent_id, tracking_id, warehouse_transfer_id, shipped_quantity,
-			amount_usd, usd_cny_rate, amount_cny, unit_cost, weight_kg, volume_m3
-		) VALUES ($1, $2, NULLIF($3, 0), NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11)`,
+			amount_usd, usd_cny_rate, amount_cny, unit_cost, unit_cost_cny, weight_kg, volume_m3
+		) VALUES ($1, $2, NULLIF($3, 0), NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11, $12)`,
 		cargoItemID,
 		agentID,
 		trackingID,
@@ -75,6 +77,7 @@ func (r *Repo) addCargoCostDetailAndAggregateTx(
 		usdCnyRate,
 		amountCNY,
 		unitCost,
+		unitCostCNY,
 		weightKg,
 		volumeM3,
 	); err != nil {
@@ -88,6 +91,10 @@ func (r *Repo) addCargoCostDetailAndAggregateTx(
 		     total_cost_cny = total_cost_cny + $2,
 		     avg_unit_cost_usd = CASE
 		         WHEN quantity > 0 THEN (total_cost_usd + $1) / quantity
+		         ELSE 0
+		     END,
+		     avg_unit_cost_cny = CASE
+		         WHEN quantity > 0 THEN (total_cost_cny + $2) / quantity
 		         ELSE 0
 		     END
 		 WHERE id = $3`,

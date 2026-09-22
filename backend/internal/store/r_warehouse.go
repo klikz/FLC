@@ -843,6 +843,7 @@ func (r *Repo) ListWarehouseBalanceItems(ctx context.Context, warehouseID int64)
 		        COALESCE(c.quantity, b.quantity),
 		        COALESCE(c.total_cost_usd, 0),
 		        COALESCE(c.avg_unit_cost_usd, 0),
+		        COALESCE(c.avg_unit_cost_cny, 0),
 		        b.created_at
 		 FROM warehouse_balance_items b
 		 LEFT JOIN measurement_units mu ON mu.id = b.measurement_unit_id
@@ -889,6 +890,7 @@ func (r *Repo) ListWarehouseBalanceItems(ctx context.Context, warehouseID int64)
 			&item.PlannedQuantity,
 			&item.TotalCostUSD,
 			&item.AvgUnitCostUSD,
+			&item.AvgUnitCostCNY,
 			&createdAt,
 		); err != nil {
 			return nil, err
@@ -995,7 +997,8 @@ func (r *Repo) GetWarehouseBalanceItemDetail(
 		`SELECT COALESCE(quantity, 0),
 		        COALESCE(total_cost_usd, 0),
 		        COALESCE(total_cost_cny, 0),
-		        COALESCE(avg_unit_cost_usd, 0)
+		        COALESCE(avg_unit_cost_usd, 0),
+		        COALESCE(avg_unit_cost_cny, 0)
 		 FROM zayavka_cargo_items
 		 WHERE id = $1`,
 		item.CargoItemID,
@@ -1004,9 +1007,11 @@ func (r *Repo) GetWarehouseBalanceItemDetail(
 		&detail.CostSummary.TotalCostUSD,
 		&detail.CostSummary.TotalCostCNY,
 		&detail.CostSummary.AvgUnitCostUSD,
+		&detail.CostSummary.AvgUnitCostCNY,
 	)
 	item.TotalCostUSD = detail.CostSummary.TotalCostUSD
 	item.AvgUnitCostUSD = detail.CostSummary.AvgUnitCostUSD
+	item.AvgUnitCostCNY = detail.CostSummary.AvgUnitCostCNY
 	detail.BalanceItem = item
 
 	unitCosts, err := r.ListCargoUnitCosts(ctx, 0, item.CargoItemID, 0, 0)

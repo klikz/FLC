@@ -1,6 +1,9 @@
 package logger
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -124,11 +127,50 @@ func FromContext(c *gin.Context) zerolog.Logger {
 	return ctxLog
 }
 
+// isReadOnlyMethod — oddiy o'qish; muvaffaqiyatli bo'lsa info logga yozilmaydi.
+func isReadOnlyMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+type bodyCaptureWriter struct {
+	gin.ResponseWriter
+	buf bytes.Buffer
+}
+
+func (w *bodyCaptureWriter) Write(b []byte) (int, error) {
+	_, _ = w.buf.Write(b)
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *bodyCaptureWriter) WriteString(s string) (int, error) {
+	_, _ = w.buf.WriteString(s)
+	return w.ResponseWriter.WriteString(s)
+}
+
+func extractResponseError(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Error)
+}
+
 func GinMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
 		query := c.Request.URL.RawQuery
+		method := c.Request.Method
 
 		requestID := c.GetHeader("X-Request-ID")
 		if requestID == "" {
@@ -137,9 +179,35 @@ func GinMiddleware() gin.HandlerFunc {
 		c.Set(RequestIDKey, requestID)
 		c.Writer.Header().Set("X-Request-ID", requestID)
 
+		capture := &bodyCaptureWriter{ResponseWriter: c.Writer}
+		c.Writer = capture
+
 		c.Next()
 
 		status := c.Writer.Status()
+
+		// Muvaffaqiyatli GET/HEAD/OPTIONS — faqat debug; terminal/info logni shovqin qilmasin.
+		// Xatolar (4xx/5xx) barcha methodlarda qoladi. O'zgartirishlar (POST/PUT/PATCH/DELETE) — info.
+		if status < 400 && isReadOnlyMethod(method) {
+			event := Debug().
+				Str("request_id", requestID).
+				Str("method", method).
+				Str("path", path).
+				Int("status", status).
+				Dur("latency", time.Since(start)).
+				Str("ip", c.ClientIP())
+			if query != "" {
+				event = event.Str("query", query)
+			}
+			if username, ok := c.Get("username"); ok {
+				if value, ok := username.(string); ok {
+					event = event.Str("user", value)
+				}
+			}
+			event.Msg("request")
+			return
+		}
+
 		var event *zerolog.Event
 		switch {
 		case status >= 500:
@@ -152,7 +220,7 @@ func GinMiddleware() gin.HandlerFunc {
 
 		event = event.
 			Str("request_id", requestID).
-			Str("method", c.Request.Method).
+			Str("method", method).
 			Str("path", path).
 			Int("status", status).
 			Dur("latency", time.Since(start)).
@@ -169,11 +237,19 @@ func GinMiddleware() gin.HandlerFunc {
 		if len(c.Errors) > 0 {
 			event = event.Str("gin_error", c.Errors.String())
 		}
+		hasContextError := false
 		if errValue, ok := c.Get("error"); ok {
 			if err, ok := errValue.(error); ok && err != nil {
 				event = event.Err(err)
+				hasContextError = true
 			} else if text, ok := errValue.(string); ok && text != "" {
 				event = event.Str("error", text)
+				hasContextError = true
+			}
+		}
+		if status >= 400 && !hasContextError {
+			if msg := extractResponseError(capture.buf.Bytes()); msg != "" {
+				event = event.Str("error", msg)
 			}
 		}
 

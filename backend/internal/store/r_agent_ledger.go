@@ -29,10 +29,11 @@ func validateExceptionAmount(rejectedQuantity, amountUSD float64) error {
 func summarizeAgentLedger(entries []models.AgentLedgerEntry) models.AgentLedgerSummary {
 	summary := models.AgentLedgerSummary{}
 	for _, item := range entries {
-		if item.Direction == models.AgentLedgerDirectionPlus {
+		switch item.Direction {
+		case models.AgentLedgerDirectionPlus:
 			summary.TotalPlusUSD += item.AmountUSD
 			summary.TotalPlusCNY += item.AmountCNY
-		} else if item.Direction == models.AgentLedgerDirectionMinus {
+		case models.AgentLedgerDirectionMinus:
 			summary.TotalMinusUSD += item.AmountUSD
 			summary.TotalMinusCNY += item.AmountCNY
 		}
@@ -47,24 +48,43 @@ func (r *Repo) insertAgentLedgerEntryTx(
 	tx *sql.Tx,
 	entry models.AgentLedgerEntry,
 ) (int64, error) {
-	if entry.AgentID <= 0 || entry.AmountUSD <= 0 {
+	if entry.AgentID <= 0 {
 		return 0, nil
+	}
+	currency := normalizeCurrency(entry.Currency)
+	amountUSD := roundMoney(entry.AmountUSD)
+	amountCNY := roundMoney(entry.AmountCNY)
+	if amountUSD <= 0.004 && amountCNY <= 0.004 {
+		return 0, nil
+	}
+	if amountCNY > 0.004 && amountUSD <= 0.004 {
+		currency = CurrencyCNY
+		amountUSD = 0
+	} else if amountUSD > 0.004 && amountCNY <= 0.004 {
+		currency = CurrencyUSD
+		amountCNY = 0
+	} else {
+		// Ikkalasi ham bor — convert yo'q, ikkalasini saqlaymiz.
+		if currency != CurrencyCNY {
+			currency = CurrencyUSD
+		}
 	}
 	var id int64
 	err := tx.QueryRowContext(
 		ctx,
 		`INSERT INTO agent_ledger_entries (
-			agent_id, entry_type, direction, amount_usd, usd_cny_rate, amount_cny, tracking_id,
+			agent_id, entry_type, direction, currency, amount_usd, usd_cny_rate, amount_cny, tracking_id,
 			warehouse_exception_id, warehouse_transfer_id, zayavka_id,
 			comment, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, 0), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), NULLIF($11, ''), NULLIF($12, 0))
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), NULLIF($11, 0), NULLIF($12, ''), NULLIF($13, 0))
 		RETURNING id`,
 		entry.AgentID,
 		entry.EntryType,
 		entry.Direction,
-		entry.AmountUSD,
-		entry.UsdCnyRate,
-		entry.AmountCNY,
+		currency,
+		amountUSD,
+		0.0,
+		amountCNY,
 		entry.TrackingID,
 		entry.WarehouseExceptionID,
 		entry.WarehouseTransferID,

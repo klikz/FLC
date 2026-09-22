@@ -11,8 +11,15 @@ import {
   uploadTrackingFiles,
 } from '../services/api'
 import { formatDateTime, getRequestErrorState } from '../utils/formatters'
-import { formatCnyMasked, formatCnyApproxMasked, formatUsd, formatUsdMasked, MONEY_MASK } from '../utils/money'
-import { formatPayableClients } from '../utils/moliya'
+import { formatMoneyWithCny } from '../utils/agentReport'
+import { formatCnyMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
+import {
+  agentRemainingCny,
+  agentRemainingUsd,
+  formatPayableClients,
+  warehouseRemainingCny,
+  warehouseRemainingUsd,
+} from '../utils/moliya'
 import {
   formatExceptionCodes,
   getKirimAcceptanceStatusLabel,
@@ -46,7 +53,8 @@ function TrackingDetailPage() {
   const [deletingPath, setDeletingPath] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [extraDialogOpen, setExtraDialogOpen] = useState(false)
-  const [extraAmount, setExtraAmount] = useState('')
+  const [extraAmountUsd, setExtraAmountUsd] = useState('')
+  const [extraAmountCny, setExtraAmountCny] = useState('')
   const [extraComment, setExtraComment] = useState('')
   const [savingExtra, setSavingExtra] = useState(false)
   const [payable, setPayable] = useState(null)
@@ -58,7 +66,8 @@ function TrackingDetailPage() {
       setPreviewFile(null)
       setLoadState(null)
       setExtraDialogOpen(false)
-      setExtraAmount('')
+      setExtraAmountUsd('')
+      setExtraAmountCny('')
       setExtraComment('')
       setPayable(null)
       setLoading(true)
@@ -99,22 +108,38 @@ function TrackingDetailPage() {
   const uploadPaths = useMemo(() => [...carPhotos, ...extraDocs], [carPhotos, extraDocs])
   const signedUrls = useSignedUploadUrls(uploadPaths)
 
-  const totalCostUsd = Number(tracking?.amount_usd || 0) + Number(tracking?.extra_costs_usd || 0)
+  const totalCostUsd =
+    Number(tracking?.amount_usd || 0) +
+    Number(tracking?.agent_amount_usd || 0) +
+    Number(tracking?.extra_costs_usd || 0)
+  const totalCostCny =
+    Number(tracking?.amount_cny || 0) +
+    Number(tracking?.agent_amount_cny || 0) +
+    Number(tracking?.extra_costs_cny || 0)
   const canViewMoney = data?.can_view_money !== false
   const extraCostsLocked = Boolean(tracking?.extra_costs_locked)
+  const extraUsd = Number(extraAmountUsd) || 0
+  const extraCny = Number(extraAmountCny) || 0
   const extraFormValid =
-    Number(extraAmount) > 0 && String(extraComment || '').trim().length > 0
+    (extraUsd > 0.004 || extraCny > 0.004) && String(extraComment || '').trim().length > 0
+
+  function moneyLabel(usd, cny) {
+    if (!canViewMoney) return MONEY_MASK
+    return formatMoneyWithCny(usd, cny)
+  }
 
   const closeExtraDialog = () => {
     if (savingExtra) return
     setExtraDialogOpen(false)
-    setExtraAmount('')
+    setExtraAmountUsd('')
+    setExtraAmountCny('')
     setExtraComment('')
   }
 
   const openExtraDialog = () => {
     if (!canViewMoney || extraCostsLocked) return
-    setExtraAmount('')
+    setExtraAmountUsd('')
+    setExtraAmountCny('')
     setExtraComment('')
     setExtraDialogOpen(true)
   }
@@ -160,7 +185,7 @@ function TrackingDetailPage() {
     if (!tracking || !extraFormValid) return
     setSavingExtra(true)
     try {
-      const response = await addTrackingExtraCost(id, extraAmount, extraComment)
+      const response = await addTrackingExtraCost(id, extraUsd, extraCny, extraComment)
       setData((current) => ({
         ...current,
         tracking: response.tracking || current?.tracking,
@@ -168,8 +193,14 @@ function TrackingDetailPage() {
         unit_costs: response.unit_costs || current?.unit_costs,
         extra_cost_entries: response.extra_cost_entries || current?.extra_cost_entries,
       }))
+      try {
+        setPayable(await fetchCashPayableDetail({ kind: 'tracking', id }))
+      } catch {
+        // keep
+      }
       setExtraDialogOpen(false)
-      setExtraAmount('')
+      setExtraAmountUsd('')
+      setExtraAmountCny('')
       setExtraComment('')
     } catch {
       // toast
@@ -320,35 +351,20 @@ function TrackingDetailPage() {
             <h2>Xarajatlar</h2>
             <div className="bid-cost-summary">
               <div className="bid-cost-summary__item">
-                <span>Summa</span>
-                <strong>{formatUsdMasked(tracking.amount_usd, canViewMoney)}</strong>
-                {canViewMoney && Number(tracking.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApproxMasked(tracking.amount_usd, tracking.usd_cny_rate, true)}</small>
-                ) : !canViewMoney ? (
-                  <small>{MONEY_MASK}</small>
-                ) : null}
+                <span>Ombor</span>
+                <strong>{moneyLabel(tracking.amount_usd, tracking.amount_cny)}</strong>
+              </div>
+              <div className="bid-cost-summary__item">
+                <span>Agent</span>
+                <strong>{moneyLabel(tracking.agent_amount_usd, tracking.agent_amount_cny)}</strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>Qo&apos;shimcha</span>
-                <strong>{formatUsdMasked(tracking.extra_costs_usd, canViewMoney)}</strong>
-                {canViewMoney && Number(tracking.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApproxMasked(tracking.extra_costs_usd, tracking.usd_cny_rate, true)}</small>
-                ) : !canViewMoney ? (
-                  <small>{MONEY_MASK}</small>
-                ) : null}
+                <strong>{moneyLabel(tracking.extra_costs_usd, tracking.extra_costs_cny)}</strong>
               </div>
               <div className="bid-cost-summary__item">
                 <span>Jami</span>
-                <strong>{formatUsdMasked(totalCostUsd, canViewMoney)}</strong>
-                {canViewMoney && Number(tracking.usd_cny_rate) > 0 ? (
-                  <small>{formatCnyApproxMasked(totalCostUsd, tracking.usd_cny_rate, true)}</small>
-                ) : !canViewMoney ? (
-                  <small>{MONEY_MASK}</small>
-                ) : null}
-              </div>
-              <div className="bid-cost-summary__item">
-                <span>Kurs</span>
-                <strong>{canViewMoney ? tracking.usd_cny_rate || '—' : MONEY_MASK}</strong>
+                <strong>{moneyLabel(totalCostUsd, totalCostCny)}</strong>
               </div>
             </div>
 
@@ -370,9 +386,23 @@ function TrackingDetailPage() {
               <div className="moliya-unpaid tracking-pay-status">
                 <h2 className="moliya-unpaid__title">To&apos;lov</h2>
                 <p>
-                  Agent qoldiq: {formatUsd(payable.item.remaining_usd)}
+                  Agent qoldiq:{' '}
+                  {canViewMoney
+                    ? formatMoneyWithCny(
+                        agentRemainingUsd(payable.item),
+                        agentRemainingCny(payable.item),
+                      )
+                    : MONEY_MASK}
+                  {' · '}
+                  Ombor qoldiq:{' '}
+                  {canViewMoney
+                    ? formatMoneyWithCny(
+                        warehouseRemainingUsd(payable.item),
+                        warehouseRemainingCny(payable.item),
+                      )
+                    : MONEY_MASK}
                   {payable.item.clients?.length
-                    ? ` · ${formatPayableClients(payable.item.clients, formatUsd)}`
+                    ? ` · ${formatPayableClients(payable.item.clients)}`
                     : ''}
                 </p>
                 <Link to={`/moliya/chiqim/tracking/${id}`} className="table-action-link">
@@ -429,7 +459,11 @@ function TrackingDetailPage() {
                         <td>{row.shipped_quantity}</td>
                         <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
                         <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
-                        <td>{formatUsdMasked(row.unit_cost, canViewMoney)}</td>
+                        <td>
+                          {canViewMoney
+                            ? `${formatUsdMasked(row.unit_cost, true)} / ${formatCnyMasked(row.unit_cost_cny, true)}`
+                            : MONEY_MASK}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -452,7 +486,7 @@ function TrackingDetailPage() {
                       <th>Reja</th>
                       <th>Ortilgan</th>
                       <th>Qabul</th>
-                      <th>Ulush ($)</th>
+                      <th>Ulush ($/¥)</th>
                       <th>Holat</th>
                       <th>Muammo</th>
                     </tr>
@@ -475,7 +509,11 @@ function TrackingDetailPage() {
                         <td>{item.planned_quantity ?? item.quantity}</td>
                         <td>{item.shipped_quantity ?? item.quantity}</td>
                         <td>{item.accepted_quantity ?? 0}</td>
-                        <td>{formatUsdMasked(item.amount_usd, canViewMoney)}</td>
+                        <td>
+                          {canViewMoney
+                            ? formatMoneyWithCny(item.amount_usd, item.amount_cny)
+                            : MONEY_MASK}
+                        </td>
                         <td>{getKirimAcceptanceStatusLabel(item)}</td>
                         <td>
                           {item.has_open_exception ? (
@@ -549,17 +587,27 @@ function TrackingDetailPage() {
                 <span>Summa ($)</span>
                 <input
                   type="number"
-                  min="0.01"
+                  min="0"
                   step="0.01"
-                  value={extraAmount}
+                  value={extraAmountUsd}
                   disabled={savingExtra}
-                  onChange={(event) => setExtraAmount(event.target.value)}
-                  placeholder="0.00"
+                  onChange={(event) => setExtraAmountUsd(event.target.value)}
+                  placeholder="USD"
+                />
+              </label>
+              <label className="resolve-dialog__field">
+                <span>Summa (¥)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={extraAmountCny}
+                  disabled={savingExtra}
+                  onChange={(event) => setExtraAmountCny(event.target.value)}
+                  placeholder="CNY"
                 />
                 <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {extraAmount !== '' && Number(tracking?.usd_cny_rate) > 0
-                    ? formatCnyApproxMasked(extraAmount, tracking.usd_cny_rate, true)
-                    : 'Mahsulot tan narxi qayta hisoblanadi'}
+                  USD va ¥ birga mumkin — convert yo&apos;q. Tan narx va qoldiq qayta hisoblanadi
                 </span>
               </label>
               <label className="resolve-dialog__field">

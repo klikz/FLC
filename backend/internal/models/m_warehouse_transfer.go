@@ -10,6 +10,7 @@ type WarehouseTransferLineInput struct {
 	BalanceItemID   int64   `json:"balance_item_id" binding:"required"`
 	ShippedQuantity float64 `json:"shipped_quantity" binding:"required,gt=0"`
 	AmountUSD       float64 `json:"amount_usd" binding:"gte=0"`
+	AmountCNY       float64 `json:"amount_cny" binding:"gte=0"`
 }
 
 type CreateWarehouseTransferRequest struct {
@@ -24,7 +25,11 @@ type CreateWarehouseTransferRequest struct {
 	MaxWeightKg         float64                      `json:"max_weight_kg" binding:"required,gt=0"`
 	MaxVolumeM3         float64                      `json:"max_volume_m3" binding:"required,gt=0"`
 	AmountUSD           float64                      `json:"amount_usd" binding:"gte=0"`
+	AmountCNY           float64                      `json:"amount_cny" binding:"gte=0"`
 	ExtraCostsUSD       float64                      `json:"extra_costs_usd" binding:"gte=0"`
+	ExtraCostsCNY       float64                      `json:"extra_costs_cny" binding:"gte=0"`
+	AgentAmountUSD      float64                      `json:"agent_amount_usd" binding:"gte=0"`
+	AgentAmountCNY      float64                      `json:"agent_amount_cny" binding:"gte=0"`
 	UsdCnyRate          float64                      `json:"usd_cny_rate" binding:"gte=0"`
 	Lines               []WarehouseTransferLineInput `json:"lines" binding:"required,min=1"`
 }
@@ -68,12 +73,16 @@ type WarehouseTransfer struct {
 	TruckProfile        string                  `json:"truck_profile,omitempty"`
 	MaxWeightKg         float64                 `json:"max_weight_kg,omitempty"`
 	MaxVolumeM3         float64                 `json:"max_volume_m3,omitempty"`
-	AmountUSD           float64                 `json:"amount_usd,omitempty"`
-	ExtraCostsUSD       float64                 `json:"extra_costs_usd,omitempty"`
-	UsdCnyRate          float64                 `json:"usd_cny_rate,omitempty"`
-	AmountCNY           float64                 `json:"amount_cny,omitempty"`
-	ExtraCostsCNY       float64                 `json:"extra_costs_cny,omitempty"`
-	Status              string                  `json:"status"`
+	AmountUSD         float64 `json:"amount_usd,omitempty"`
+	ExtraCostsUSD     float64 `json:"extra_costs_usd,omitempty"`
+	UsdCnyRate        float64 `json:"usd_cny_rate,omitempty"`
+	AmountCNY         float64 `json:"amount_cny,omitempty"`
+	ExtraCostsCNY     float64 `json:"extra_costs_cny,omitempty"`
+	Currency          string  `json:"currency,omitempty"`
+	AgentAmountUSD    float64 `json:"agent_amount_usd,omitempty"`
+	AgentAmountCNY    float64 `json:"agent_amount_cny,omitempty"`
+	AgentCurrency     string  `json:"agent_currency,omitempty"`
+	Status            string  `json:"status"`
 	CreatedBy           int64                   `json:"created_by,omitempty"`
 	CreatedAt           string                  `json:"created_at,omitempty"`
 	ExtraCostsLocked    bool                    `json:"extra_costs_locked,omitempty"`
@@ -93,7 +102,8 @@ type WarehouseTransferExtraCostEntry struct {
 }
 
 type AddWarehouseTransferExtraCostRequest struct {
-	AmountUSD float64 `json:"amount_usd" binding:"required,gt=0"`
+	AmountUSD float64 `json:"amount_usd" binding:"gte=0"`
+	AmountCNY float64 `json:"amount_cny" binding:"gte=0"`
 	Comment   string  `json:"comment" binding:"required"`
 }
 
@@ -103,6 +113,7 @@ type AcceptWarehouseTransferKirimRequest struct {
 	AcceptedQuantity float64 `json:"accepted_quantity" binding:"gte=0"`
 	RejectedQuantity float64 `json:"rejected_quantity" binding:"gte=0"`
 	AmountUSD        float64 `json:"amount_usd" binding:"gte=0"`
+	AmountCNY        float64 `json:"amount_cny" binding:"gte=0"`
 	UsdCnyRate       float64 `json:"usd_cny_rate" binding:"gte=0"`
 	ExceptionCode    string  `json:"exception_code"`
 	Comment          string  `json:"comment"`

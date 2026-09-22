@@ -241,7 +241,11 @@ function TransferDetailPage() {
                         <td>{row.shipped_quantity}</td>
                         <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
                         <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
-                        <td>{formatUsdMasked(row.unit_cost, canViewMoney)}</td>
+                        <td>
+                          {canViewMoney
+                            ? `${formatUsdMasked(row.unit_cost, true)} / ${formatCnyMasked(row.unit_cost_cny, true)}`
+                            : MONEY_MASK}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

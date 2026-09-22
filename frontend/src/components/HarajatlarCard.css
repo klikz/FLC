@@ -1,0 +1,109 @@
+.harajatlar-card {
+  border: 1px solid #333;
+  border-radius: 0.75rem;
+  background: #151515;
+  padding: 0.85rem 1rem 1rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.harajatlar-card__header {
+  margin-bottom: 0.75rem;
+}
+
+.harajatlar-card__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #f0f0f0;
+}
+
+.harajatlar-card__subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  color: #9a9a9a;
+}
+
+.harajatlar-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.harajatlar-card__row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 1.1fr) 1fr 1fr;
+  gap: 0.55rem 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.6rem;
+  background: #141414;
+  border: 1px solid #2a2a2a;
+}
+
+.harajatlar-card__label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.harajatlar-card__name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+.harajatlar-card__hint {
+  font-size: 0.72rem;
+  color: #9a9a9a;
+}
+
+.harajatlar-card__field {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.harajatlar-card__prefix {
+  flex: 0 0 auto;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #9a9a9a;
+  width: 1.1rem;
+  text-align: center;
+}
+
+.harajatlar-card__field input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #4f4f4f;
+  border-radius: 0.6rem;
+  font-size: 0.92rem;
+  background: #171717;
+  color: #f0f0f0;
+}
+
+.harajatlar-card__field input::placeholder {
+  color: #6a6a6a;
+}
+
+.harajatlar-card__field input:disabled {
+  opacity: 0.65;
+  background: #121212;
+  color: #9a9a9a;
+}
+
+@media (max-width: 720px) {
+  .harajatlar-card__row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .harajatlar-card__label {
+    grid-column: 1 / -1;
+  }
+}

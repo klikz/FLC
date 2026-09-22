@@ -108,6 +108,13 @@ func (s *ServerModel) abortDB(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
 }
 
+func (s *ServerModel) abortClient(c *gin.Context, status int, code string) {
+	if code != "" {
+		c.Set("error", code)
+	}
+	c.JSON(status, gin.H{"error": code})
+}
+
 func (s *ServerModel) currentUsername(c *gin.Context) string {
 	username, _ := c.Get("username")
 	value, _ := username.(string)

@@ -118,6 +118,7 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 		        COALESCE(t.agent_id, 0), COALESCE(a.name, ''),
 		        t.loading_date, t.expected_arrival_date, t.car_number,
 		        t.amount_usd, t.extra_costs_usd, t.usd_cny_rate, t.amount_cny, t.extra_costs_cny,
+		        COALESCE(t.agent_amount_usd, 0), COALESCE(t.agent_amount_cny, 0),
 		        COALESCE(t.created_by, 0), t.created_at,
 		        EXISTS (
 		            SELECT 1
@@ -161,6 +162,8 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 		&item.UsdCnyRate,
 		&item.AmountCNY,
 		&item.ExtraCostsCNY,
+		&item.AgentAmountUSD,
+		&item.AgentAmountCNY,
 		&item.CreatedBy,
 		&createdAt,
 		&item.HasOpenException,
@@ -327,24 +330,29 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 	if err != nil {
 		return models.Tracking{}, err
 	}
-	usdCnyRate, err := resolveUsdCnyRate(request.UsdCnyRate, settings.UsdCnyRate)
+	omborCur, amountUSD, amountCNY, err := moneyAmounts(request.AmountUSD, request.AmountCNY)
 	if err != nil {
 		return models.Tracking{}, err
 	}
-	amountUSD := roundMoney(request.AmountUSD)
-	extraCostsUSD := roundMoney(request.ExtraCostsUSD)
-	amountCNY := toCNY(amountUSD, usdCnyRate)
-	extraCostsCNY := toCNY(extraCostsUSD, usdCnyRate)
+	extraCur, extraCostsUSD, extraCostsCNY, err := moneyAmounts(request.ExtraCostsUSD, request.ExtraCostsCNY)
+	if err != nil {
+		return models.Tracking{}, err
+	}
+	agentCur, agentAmountUSD, agentAmountCNY, err := moneyAmounts(request.AgentAmountUSD, request.AgentAmountCNY)
+	if err != nil {
+		return models.Tracking{}, err
+	}
 
 	uniqueLines := make([]models.TrackingCargoLineInput, 0, len(request.CargoItems))
 	seenCargo := make(map[int64]struct{}, len(request.CargoItems))
-	var amountSum float64
+	var amountSumUSD, amountSumCNY float64
 	for _, line := range request.CargoItems {
 		if line.CargoItemID <= 0 {
 			continue
 		}
 		line.AmountUSD = roundMoney(line.AmountUSD)
-		if line.ShippedQuantity < 0 || line.AmountUSD < 0 {
+		line.AmountCNY = roundMoney(line.AmountCNY)
+		if line.ShippedQuantity < 0 || line.AmountUSD < 0 || line.AmountCNY < 0 {
 			return models.Tracking{}, ErrInvalidCargoSelection
 		}
 		if _, ok := seenCargo[line.CargoItemID]; ok {
@@ -354,14 +362,16 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		if line.ShippedQuantity == 0 {
 			continue
 		}
-		amountSum += line.AmountUSD
+		amountSumUSD += line.AmountUSD
+		amountSumCNY += line.AmountCNY
 		uniqueLines = append(uniqueLines, line)
 	}
 	if len(uniqueLines) == 0 {
 		return models.Tracking{}, ErrNoShippedCargo
 	}
-	// Cargo line amounts include freight + extra costs (unit cost / tan narx).
-	if !amountsMatch(amountUSD+extraCostsUSD, amountSum) {
+	wantUSD := amountUSD + agentAmountUSD + extraCostsUSD
+	wantCNY := amountCNY + agentAmountCNY + extraCostsCNY
+	if !amountsMatch(wantUSD, amountSumUSD) || !amountsMatch(wantCNY, amountSumCNY) {
 		return models.Tracking{}, ErrAmountMismatch
 	}
 	sort.Slice(uniqueLines, func(i, j int) bool {
@@ -466,8 +476,9 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		ctx,
 		`INSERT INTO trackings (
 			zayavka_id, warehouse_id, agent_id, loading_date, expected_arrival_date,
-			car_number, amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			car_number, amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny,
+			currency, agent_amount_usd, agent_amount_cny, agent_currency, created_by
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING id, COALESCE(zayavka_id, 0), loading_date, expected_arrival_date, car_number,
 			amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny,
 			COALESCE(created_by, 0), created_at`,
@@ -479,9 +490,13 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		strings.TrimSpace(request.CarNumber),
 		amountUSD,
 		extraCostsUSD,
-		usdCnyRate,
+		0.0,
 		amountCNY,
 		extraCostsCNY,
+		omborCur,
+		agentAmountUSD,
+		agentAmountCNY,
+		agentCur,
 		createdBy,
 	).Scan(
 		&tracking.ID,
@@ -510,20 +525,24 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		plannedQuantity := plannedQuantities[line.CargoItemID]
 		loadStatus := computeLoadStatus(cumulativeQuantities[line.CargoItemID], plannedQuantity)
 		meta := metaByCargo[line.CargoItemID]
-		lineAmountCNY := toCNY(line.AmountUSD, usdCnyRate)
+		lineCurrency := CurrencyUSD
+		if line.AmountCNY > 0.004 {
+			lineCurrency = CurrencyCNY
+		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO tracking_cargo_items (
 				tracking_id, cargo_item_id, shipped_quantity, load_status,
-				amount_usd, usd_cny_rate, amount_cny
-			) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				amount_usd, usd_cny_rate, amount_cny, currency
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 			tracking.ID,
 			line.CargoItemID,
 			line.ShippedQuantity,
 			loadStatus,
 			line.AmountUSD,
-			usdCnyRate,
-			lineAmountCNY,
+			0.0,
+			line.AmountCNY,
+			lineCurrency,
 		); err != nil {
 			return models.Tracking{}, err
 		}
@@ -537,8 +556,8 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 			0,
 			line.ShippedQuantity,
 			line.AmountUSD,
-			usdCnyRate,
-			lineAmountCNY,
+			0,
+			line.AmountCNY,
 			meta.UsedWeightKg,
 			meta.UsedVolumeM3,
 		); err != nil {
@@ -578,26 +597,24 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		return models.Tracking{}, err
 	}
 
-	chargeUSD := amountUSD + extraCostsUSD
-	chargeCNY := amountCNY + extraCostsCNY
-	if chargeUSD > 0 {
-		if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
-			AgentID:    request.AgentID,
-			EntryType:  models.AgentLedgerEntryTypeTrackingCharge,
-			Direction:  models.AgentLedgerDirectionPlus,
-			AmountUSD:  chargeUSD,
-			UsdCnyRate: usdCnyRate,
-			AmountCNY:  chargeCNY,
-			TrackingID: tracking.ID,
-			ZayavkaID:  tracking.ZayavkaID,
-			Comment:    strings.TrimSpace(request.CarNumber),
-			CreatedBy:  createdBy,
+	if amountUSD > 0.004 || amountCNY > 0.004 {
+		if err := r.createWarehouseLedgerEntryTx(ctx, tx, models.WarehouseLedgerEntry{
+			WarehouseID: request.WarehouseID,
+			EntryType:   models.WarehouseLedgerEntryTypeTrackingCharge,
+			Direction:   models.WarehouseLedgerDirectionPlus,
+			Currency:    omborCur,
+			AmountUSD:   amountUSD,
+			AmountCNY:   amountCNY,
+			TrackingID:  tracking.ID,
+			ZayavkaID:   tracking.ZayavkaID,
+			Comment:     strings.TrimSpace(request.CarNumber),
+			CreatedBy:   createdBy,
 		}); err != nil {
 			return models.Tracking{}, err
 		}
 	}
 
-	if extraCostsUSD > 0 {
+	if extraCostsUSD > 0.004 || extraCostsCNY > 0.004 {
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO tracking_extra_cost_entries (
@@ -606,13 +623,40 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 			tracking.ID,
 			extraCostsUSD,
 			extraCostsCNY,
-			usdCnyRate,
+			0.0,
 			"Boshlang'ich qo'shimcha xarajat",
 			createdBy,
 		); err != nil {
 			return models.Tracking{}, err
 		}
 	}
+
+	// Agent xarajati + qo'shimcha → bitta agent_ledger (unique tracking_charge).
+	agentLedgerUSD := roundMoney(agentAmountUSD + extraCostsUSD)
+	agentLedgerCNY := roundMoney(agentAmountCNY + extraCostsCNY)
+	if agentLedgerUSD > 0.004 || agentLedgerCNY > 0.004 {
+		agentLedgerCur := CurrencyUSD
+		if agentLedgerCNY > 0.004 && agentLedgerUSD <= 0.004 {
+			agentLedgerCur = CurrencyCNY
+		}
+		if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
+			AgentID:    request.AgentID,
+			EntryType:  models.AgentLedgerEntryTypeTrackingCharge,
+			Direction:  models.AgentLedgerDirectionPlus,
+			Currency:   agentLedgerCur,
+			AmountUSD:  agentLedgerUSD,
+			AmountCNY:  agentLedgerCNY,
+			TrackingID: tracking.ID,
+			ZayavkaID:  tracking.ZayavkaID,
+			Comment:    strings.TrimSpace(request.CarNumber),
+			CreatedBy:  createdBy,
+		}); err != nil {
+			return models.Tracking{}, err
+		}
+	}
+	_ = agentCur
+	_ = extraCur
+	_ = omborCur
 
 	if err := tx.Commit(); err != nil {
 		return models.Tracking{}, err
@@ -666,12 +710,14 @@ func (r *Repo) AddTrackingExtraCost(
 	ctx context.Context,
 	trackingID int64,
 	amountUSD float64,
+	amountCNY float64,
 	comment string,
 	createdBy int64,
 ) (models.Tracking, error) {
 	amountUSD = roundMoney(amountUSD)
+	amountCNY = roundMoney(amountCNY)
 	comment = strings.TrimSpace(comment)
-	if amountUSD <= 0 || comment == "" {
+	if (amountUSD <= 0.004 && amountCNY <= 0.004) || comment == "" {
 		return models.Tracking{}, ErrInvalidTransfer
 	}
 
@@ -688,18 +734,20 @@ func (r *Repo) AddTrackingExtraCost(
 
 	var freightUSD float64
 	var oldExtraUSD float64
+	var oldExtraCNY float64
 	var usdCnyRate float64
-	var agentID int64
+	var warehouseID int64
 	var zayavkaID int64
 	var carNumber string
 	err = tx.QueryRowContext(
 		ctx,
-		`SELECT amount_usd, extra_costs_usd, usd_cny_rate, COALESCE(agent_id, 0), COALESCE(zayavka_id, 0), car_number
+		`SELECT amount_usd, extra_costs_usd, extra_costs_cny, usd_cny_rate,
+		        COALESCE(warehouse_id, 0), COALESCE(zayavka_id, 0), car_number
 		 FROM trackings
 		 WHERE id = $1
 		 FOR UPDATE`,
 		trackingID,
-	).Scan(&freightUSD, &oldExtraUSD, &usdCnyRate, &agentID, &zayavkaID, &carNumber)
+	).Scan(&freightUSD, &oldExtraUSD, &oldExtraCNY, &usdCnyRate, &warehouseID, &zayavkaID, &carNumber)
 	if err != nil {
 		return models.Tracking{}, err
 	}
@@ -713,11 +761,6 @@ func (r *Repo) AddTrackingExtraCost(
 	if usdCnyRate <= 0 {
 		usdCnyRate = settings.UsdCnyRate
 	}
-	if usdCnyRate <= 0 {
-		return models.Tracking{}, ErrInvalidFxRate
-	}
-
-	entryAmountCNY := toCNY(amountUSD, usdCnyRate)
 	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO tracking_extra_cost_entries (
@@ -725,7 +768,7 @@ func (r *Repo) AddTrackingExtraCost(
 		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0))`,
 		trackingID,
 		amountUSD,
-		entryAmountCNY,
+		amountCNY,
 		usdCnyRate,
 		comment,
 		createdBy,
@@ -734,14 +777,16 @@ func (r *Repo) AddTrackingExtraCost(
 	}
 
 	extraCostsUSD := roundMoney(oldExtraUSD + amountUSD)
+	extraCostsCNY := roundMoney(oldExtraCNY + amountCNY)
 	if err := r.reallocateTrackingCostsTx(
 		ctx,
 		tx,
 		trackingID,
 		freightUSD,
 		extraCostsUSD,
+		extraCostsCNY,
 		usdCnyRate,
-		agentID,
+		warehouseID,
 		zayavkaID,
 		carNumber,
 		settings,
@@ -762,8 +807,9 @@ func (r *Repo) reallocateTrackingCostsTx(
 	trackingID int64,
 	amountUSD float64,
 	extraCostsUSD float64,
+	extraCostsCNY float64,
 	usdCnyRate float64,
-	agentID int64,
+	warehouseID int64,
 	zayavkaID int64,
 	carNumber string,
 	settings models.ChinaTruckSettings,
@@ -822,21 +868,41 @@ func (r *Repo) reallocateTrackingCostsTx(
 		weights[i] = row.WeightKg
 		volumes[i] = row.VolumeM3
 	}
-	newTotal := roundMoney(amountUSD + extraCostsUSD)
-	newAmounts := allocateAmountsByCW(
+
+	var amountCNY, agentAmountUSD, agentAmountCNY float64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(amount_cny, 0), COALESCE(agent_amount_usd, 0), COALESCE(agent_amount_cny, 0)
+		 FROM trackings WHERE id = $1`,
+		trackingID,
+	).Scan(&amountCNY, &agentAmountUSD, &agentAmountCNY); err != nil {
+		return err
+	}
+
+	newTotalUSD := roundMoney(amountUSD + agentAmountUSD + extraCostsUSD)
+	newAmountsUSD := allocateAmountsByCW(
 		weights,
 		volumes,
 		settings.MaxWeightKg,
 		settings.MaxVolumeM3,
-		newTotal,
+		newTotalUSD,
+	)
+	newTotalCNY := roundMoney(amountCNY + agentAmountCNY + extraCostsCNY)
+	newAmountsCNY := allocateAmountsByCW(
+		weights,
+		volumes,
+		settings.MaxWeightKg,
+		settings.MaxVolumeM3,
+		newTotalCNY,
 	)
 
 	for i, row := range costs {
-		newUSD := newAmounts[i]
-		newCNY := toCNY(newUSD, usdCnyRate)
+		newUSD := newAmountsUSD[i]
+		newCNY := newAmountsCNY[i]
 		unitCost := 0.0
+		unitCostCNY := 0.0
 		if row.ShippedQuantity > 0 {
 			unitCost = newUSD / row.ShippedQuantity
+			unitCostCNY = newCNY / row.ShippedQuantity
 		}
 		deltaUSD := roundMoney(newUSD - row.AmountUSD)
 		deltaCNY := roundMoney(newCNY - row.AmountCNY)
@@ -847,12 +913,14 @@ func (r *Repo) reallocateTrackingCostsTx(
 			 SET amount_usd = $1,
 			     amount_cny = $2,
 			     usd_cny_rate = $3,
-			     unit_cost = $4
-			 WHERE id = $5`,
+			     unit_cost = $4,
+			     unit_cost_cny = $5
+			 WHERE id = $6`,
 			newUSD,
 			newCNY,
 			usdCnyRate,
 			unitCost,
+			unitCostCNY,
 			row.ID,
 		); err != nil {
 			return err
@@ -883,6 +951,10 @@ func (r *Repo) reallocateTrackingCostsTx(
 				     avg_unit_cost_usd = CASE
 				         WHEN quantity > 0 THEN (total_cost_usd + $1) / quantity
 				         ELSE 0
+				     END,
+				     avg_unit_cost_cny = CASE
+				         WHEN quantity > 0 THEN (total_cost_cny + $2) / quantity
+				         ELSE 0
 				     END
 				 WHERE id = $3`,
 				deltaUSD,
@@ -894,58 +966,100 @@ func (r *Repo) reallocateTrackingCostsTx(
 		}
 	}
 
-	extraCostsCNY := toCNY(extraCostsUSD, usdCnyRate)
-	amountCNY := toCNY(amountUSD, usdCnyRate)
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE trackings
 		 SET extra_costs_usd = $1,
 		     extra_costs_cny = $2,
-		     amount_cny = $3,
-		     usd_cny_rate = $4
-		 WHERE id = $5`,
+		     usd_cny_rate = $3
+		 WHERE id = $4`,
 		extraCostsUSD,
 		extraCostsCNY,
-		amountCNY,
 		usdCnyRate,
 		trackingID,
 	); err != nil {
 		return err
 	}
 
-	chargeUSD := newTotal
-	chargeCNY := toCNY(chargeUSD, usdCnyRate)
+	// Ombor ledger faqat freight.
+	chargeUSD := amountUSD
+	chargeCNY := amountCNY
+	whCur := CurrencyUSD
+	if chargeCNY > 0.004 && chargeUSD <= 0.004 {
+		whCur = CurrencyCNY
+	}
 	result, err := tx.ExecContext(
 		ctx,
-		`UPDATE agent_ledger_entries
+		`UPDATE warehouse_ledger_entries
 		 SET amount_usd = $1,
 		     amount_cny = $2,
-		     usd_cny_rate = $3
-		 WHERE tracking_id = $4 AND entry_type = $5 AND voided_at IS NULL`,
+		     usd_cny_rate = $3,
+		     currency = $4
+		 WHERE tracking_id = $5 AND entry_type = $6 AND voided_at IS NULL`,
 		chargeUSD,
 		chargeCNY,
-		usdCnyRate,
+		0.0,
+		whCur,
 		trackingID,
-		models.AgentLedgerEntryTypeTrackingCharge,
+		models.WarehouseLedgerEntryTypeTrackingCharge,
 	)
 	if err != nil {
 		return err
 	}
 	affected, _ := result.RowsAffected()
-	if affected == 0 && chargeUSD > 0 && agentID > 0 {
-		if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
-			AgentID:    agentID,
-			EntryType:  models.AgentLedgerEntryTypeTrackingCharge,
-			Direction:  models.AgentLedgerDirectionPlus,
-			AmountUSD:  chargeUSD,
-			UsdCnyRate: usdCnyRate,
-			AmountCNY:  chargeCNY,
-			TrackingID: trackingID,
-			ZayavkaID:  zayavkaID,
-			Comment:    carNumber,
-			CreatedBy:  createdBy,
+	if affected == 0 && (chargeUSD > 0.004 || chargeCNY > 0.004) && warehouseID > 0 {
+		if err := r.createWarehouseLedgerEntryTx(ctx, tx, models.WarehouseLedgerEntry{
+			WarehouseID: warehouseID,
+			EntryType:   models.WarehouseLedgerEntryTypeTrackingCharge,
+			Direction:   models.WarehouseLedgerDirectionPlus,
+			Currency:    whCur,
+			AmountUSD:   chargeUSD,
+			AmountCNY:   chargeCNY,
+			TrackingID:  trackingID,
+			ZayavkaID:   zayavkaID,
+			Comment:     carNumber,
+			CreatedBy:   createdBy,
 		}); err != nil {
 			return err
+		}
+	}
+
+	agentTotalUSD := roundMoney(agentAmountUSD + extraCostsUSD)
+	agentTotalCNY := roundMoney(agentAmountCNY + extraCostsCNY)
+	if agentTotalUSD > 0.004 || agentTotalCNY > 0.004 {
+		agCur := CurrencyUSD
+		if agentTotalCNY > 0.004 && agentTotalUSD <= 0.004 {
+			agCur = CurrencyCNY
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE agent_ledger_entries
+			 SET currency = $1, amount_usd = $2, amount_cny = $3, usd_cny_rate = 0
+			 WHERE tracking_id = $4 AND entry_type = $5 AND voided_at IS NULL`,
+			agCur, agentTotalUSD, agentTotalCNY, trackingID, models.AgentLedgerEntryTypeTrackingCharge,
+		)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			var agentID int64
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(agent_id, 0) FROM trackings WHERE id = $1`, trackingID).Scan(&agentID)
+			if agentID > 0 {
+				if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
+					AgentID:    agentID,
+					EntryType:  models.AgentLedgerEntryTypeTrackingCharge,
+					Direction:  models.AgentLedgerDirectionPlus,
+					Currency:   agCur,
+					AmountUSD:  agentTotalUSD,
+					AmountCNY:  agentTotalCNY,
+					TrackingID: trackingID,
+					ZayavkaID:  zayavkaID,
+					Comment:    carNumber,
+					CreatedBy:  createdBy,
+				}); err != nil {
+					return err
+				}
+			}
 		}
 	}
 

@@ -53,6 +53,7 @@ func All() []RouteComment {
 		{Route: "/api/cash-movements/summary", Comment: "Moliya qoldig'ini ko'rish"},
 		{Route: "/api/cash-movements/payable", Comment: "Moliya agent to'lanishi kerak bo'lgan yozuvlar"},
 		{Route: "/api/cash-movements/payable-detail", Comment: "Moliya agent to'lov detal sahifasi"},
+		{Route: "/api/cash-movements/payable-warehouse-detail", Comment: "Moliya ombor to'lov detal sahifasi"},
 		{Route: "/api/cash-movements/receiver-unpaid", Comment: "Moliya mijoz to'lanmagan trackinglar"},
 		{Route: "/api/cash-movements/:id/void", Comment: "Moliya harakatini bekor qilish"},
 		{Route: "/api/finance/view-tracking-amounts", Comment: "Pul ko'rinishi: tracking summalari"},
