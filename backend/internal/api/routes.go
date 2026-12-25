@@ -111,6 +111,7 @@ func (s *ServerModel) Routes() {
 		api.POST("/cash-movements", s.CreateCashMovement)
 		api.POST("/cash-movements/:id/void", s.VoidCashMovement)
 		api.PUT("/zayavkas/:id", s.UpdateZayavka)
+		api.PUT("/zayavkas/:id/rename", s.UpdateZayavkaNames)
 		api.GET("/admin/dashboard", s.AdminDashboard)
 		api.POST("/admin/wipe", s.WipeData)
 		api.GET("/admin/users", s.UsersList)

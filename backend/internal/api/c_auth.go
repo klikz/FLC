@@ -82,6 +82,9 @@ func (s *ServerModel) Profile(c *gin.Context) {
 		"username": s.currentUsername(c),
 		"role":     role,
 		"finance":  finance,
+		"permissions": gin.H{
+			"zayavka_rename_after_loading": s.userHasRoute(c, zayavkaRenameRoute),
+		},
 	}
 	if role != "admin" && userID > 0 {
 		if routes, err := s.Store.Repo().ListGrantedRoutePaths(c.Request.Context(), userID); err == nil {

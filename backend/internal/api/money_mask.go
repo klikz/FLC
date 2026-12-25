@@ -9,6 +9,8 @@ import (
 const (
 	financeViewTrackingAmounts = "/api/finance/view-tracking-amounts"
 	financeViewWarehouseCosts  = "/api/finance/view-warehouse-costs"
+	// zayavkaRenameRoute — yuk ortilgandan keyin faqat nom/model/izoh tahrirlash ruhsati.
+	zayavkaRenameRoute = "/api/zayavkas/:id/rename"
 )
 
 func (s *ServerModel) userHasRoute(c *gin.Context, route string) bool {

@@ -157,6 +157,35 @@ func (s *ServerModel) UpdateZayavka(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"zayavka": zayavka})
 }
 
+// UpdateZayavkaNames — yuk ortilgandan keyin faqat nom/model/izoh tahrirlash (alohida ruxsat bilan).
+func (s *ServerModel) UpdateZayavkaNames(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	var request struct {
+		CargoItems []models.ZayavkaCargoItemInput `json:"cargo_items" binding:"required,min=1,dive"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	zayavka, err := s.Store.Repo().UpdateZayavkaCargoNames(c.Request.Context(), id, request.CargoItems)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrZayavkaNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "zayavka not found"})
+		case errors.Is(err, store.ErrZayavkaCargoItemNotFound):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "cargo item not found in zayavka"})
+		default:
+			s.abortDB(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"zayavka": zayavka})
+}
+
 func (s *ServerModel) ActiveZayavkas(c *gin.Context) {
 	forTracking := c.Query("for_tracking") == "1" || c.Query("for_tracking") == "true"
 	var (

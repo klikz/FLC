@@ -19,6 +19,7 @@ func All() []RouteComment {
 		{Route: "/api/zayavkas", Comment: "Yangi zayavka yaratish"},
 		{Route: "/api/zayavkas/active", Comment: "Active zayavkalar ro'yxatini ko'rish"},
 		{Route: "/api/zayavkas/:id", Comment: "Zayavka to'liq ma'lumotlarini ko'rish"},
+		{Route: "/api/zayavkas/:id/rename", Comment: "Ortilgandan keyin zayavka yuk nomi/model/izohini tahrirlash"},
 		{Route: "/api/zayavkas/:id/exceptions", Comment: "Zayavka yuklari bo'yicha muammolarni ko'rish"},
 		{Route: "/api/zayavkas/:id/cargo/:cargoItemId/detail", Comment: "Zayavka yuk pozitsiyasining to'liq ma'lumotlarini ko'rish"},
 		{Route: "/api/zayavkas/:id/documents", Comment: "Zayavka yuk mashina hujjatlarini ko'rish va yuklash"},

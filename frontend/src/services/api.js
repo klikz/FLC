@@ -496,6 +496,12 @@ export async function updateZayavka(id, payload) {
   return data.zayavka
 }
 
+/** Yuk ortilgandan keyin faqat nom/model/izoh tahrirlash (alohida ruxsat kerak). */
+export async function updateZayavkaCargoNames(id, payload) {
+  const { data } = await api.put(`/zayavkas/${id}/rename`, payload)
+  return data.zayavka
+}
+
 export async function voidCashMovement(id) {
   const { data } = await api.post(`/cash-movements/${id}/void`)
   return data.movement

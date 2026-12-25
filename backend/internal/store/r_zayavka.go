@@ -14,6 +14,7 @@ import (
 var ErrInvalidCargoReadyAt = errors.New("invalid cargo ready at")
 var ErrZayavkaLocked = errors.New("zayavka locked after loading started")
 var ErrZayavkaNotFound = errors.New("zayavka not found")
+var ErrZayavkaCargoItemNotFound = errors.New("cargo item not found in zayavka")
 
 const (
 	ZayavkaStatusPending           = "pending"
@@ -351,6 +352,92 @@ func (r *Repo) UpdateZayavka(ctx context.Context, id int64, request models.Creat
 		return models.Zayavka{}, err
 	}
 	return r.GetZayavkaByID(ctx, id)
+}
+
+// UpdateZayavkaCargoNames — yuk ortilgandan keyin faqat nom/model/izoh tahrirlash.
+// Mavjud qatorlarda quantity/weight/volume_m3/measurement_unit_id o'zgarmaydi (istalgan qiymat yuborilsa ham e'tiborga olinmaydi),
+// yangi qatorlar (ID=0) to'liq maydonlar bilan qo'shiladi, o'chirish taqiqlanadi.
+func (r *Repo) UpdateZayavkaCargoNames(ctx context.Context, id int64, items []models.ZayavkaCargoItemInput) (models.Zayavka, error) {
+	if id <= 0 || len(items) == 0 {
+		return models.Zayavka{}, ErrZayavkaNotFound
+	}
+	tx, err := r.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM zayavkas WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return models.Zayavka{}, err
+	}
+	if !exists {
+		return models.Zayavka{}, ErrZayavkaNotFound
+	}
+
+	nextSort, err := r.zayavkaCargoNextSortTx(ctx, tx, id)
+	if err != nil {
+		return models.Zayavka{}, err
+	}
+	for _, item := range items {
+		name := strings.TrimSpace(item.Name)
+		model := strings.TrimSpace(item.Model)
+		batch := strings.TrimSpace(item.Batch)
+		if name == "" {
+			return models.Zayavka{}, ErrZayavkaNotFound
+		}
+		if item.ID > 0 {
+			res, err := tx.ExecContext(ctx,
+				`UPDATE zayavka_cargo_items SET
+					name = $2, model = NULLIF($3, ''), batch = NULLIF($4, '')
+				 WHERE id = $1 AND zayavka_id = $5`,
+				item.ID, name, model, batch, id,
+			)
+			if err != nil {
+				return models.Zayavka{}, err
+			}
+			affected, _ := res.RowsAffected()
+			if affected == 0 {
+				return models.Zayavka{}, ErrZayavkaCargoItemNotFound
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO zayavka_cargo_items (
+				zayavka_id, name, model, quantity, weight, volume_m3, measurement_unit_id, batch, sort_order
+			) VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, NULLIF($8, ''), $9)`,
+			id, name, model, item.Quantity, item.Weight,
+			item.VolumeM3, item.MeasurementUnitID, batch, nextSort,
+		); err != nil {
+			return models.Zayavka{}, err
+		}
+		nextSort++
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE zayavkas SET
+			quantity = (SELECT COALESCE(ROUND(SUM(quantity))::bigint, 0) FROM zayavka_cargo_items WHERE zayavka_id = $1),
+			weight = (SELECT COALESCE(SUM(weight), 0) FROM zayavka_cargo_items WHERE zayavka_id = $1),
+			volume_m3 = (SELECT COALESCE(SUM(volume_m3), 0) FROM zayavka_cargo_items WHERE zayavka_id = $1)
+		 WHERE id = $1`,
+		id,
+	); err != nil {
+		return models.Zayavka{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return models.Zayavka{}, err
+	}
+	return r.GetZayavkaByID(ctx, id)
+}
+
+func (r *Repo) zayavkaCargoNextSortTx(ctx context.Context, tx *sql.Tx, zayavkaID int64) (int, error) {
+	var next int
+	err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(sort_order), -1) + 1 FROM zayavka_cargo_items WHERE zayavka_id = $1`,
+		zayavkaID,
+	).Scan(&next)
+	return next, err
 }
 
 func parseCargoReadyAt(raw string) (time.Time, error) {

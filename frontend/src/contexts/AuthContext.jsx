@@ -41,11 +41,13 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('token'))
   const [user, setUser] = useState(readStoredUser)
   const [finance, setFinance] = useState(emptyFinance)
+  const [canRenameZayavka, setCanRenameZayavka] = useState(false)
 
   const applyProfile = useCallback(async () => {
     const profile = await fetchProfile()
     const nextFinance = financeFromProfile(profile, profile.role || user?.role)
     setFinance(nextFinance)
+    setCanRenameZayavka(Boolean(profile?.permissions?.zayavka_rename_after_loading))
     setUser((current) => {
       if (!current) return current
       const next = {
@@ -79,6 +81,7 @@ export function AuthProvider({ children }) {
       setUser(nextUser)
     } catch {
       setFinance(data.user?.role === 'admin' ? financeFromProfile(null, 'admin') : emptyFinance)
+      setCanRenameZayavka(false)
     }
     navigate(redirectTo, { replace: true })
   }, [navigate])
@@ -90,6 +93,7 @@ export function AuthProvider({ children }) {
     setToken(null)
     setUser(null)
     setFinance(emptyFinance)
+    setCanRenameZayavka(false)
     navigate('/login', { replace: true, state: { fromLogout: true } })
   }, [navigate])
 
@@ -106,6 +110,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!token) {
       setFinance(emptyFinance)
+      setCanRenameZayavka(false)
       return
     }
     let active = true
@@ -130,6 +135,7 @@ export function AuthProvider({ children }) {
   const isAuthenticated = Boolean(token || localStorage.getItem('token'))
   const canViewTrackingAmounts = isAdmin || finance.view_tracking_amounts
   const canViewWarehouseCosts = isAdmin || finance.view_warehouse_costs
+  const canEditZayavkaNamesAfterLoading = isAdmin || canRenameZayavka
 
   const value = useMemo(
     () => ({
@@ -140,6 +146,7 @@ export function AuthProvider({ children }) {
       finance,
       canViewTrackingAmounts,
       canViewWarehouseCosts,
+      canEditZayavkaNamesAfterLoading,
       login,
       logout,
       isLoggingOut,
@@ -154,6 +161,7 @@ export function AuthProvider({ children }) {
       finance,
       canViewTrackingAmounts,
       canViewWarehouseCosts,
+      canRenameZayavka,
       login,
       logout,
       isLoggingOut,

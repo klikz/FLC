@@ -9,6 +9,7 @@ import {
   fetchYurTypes,
   fetchZayavka,
   updateZayavka,
+  updateZayavkaCargoNames,
   uploadZayavkaDocuments,
 } from '../services/api'
 import CargoItemsEditor from '../components/CargoItemsEditor'
@@ -16,6 +17,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import UploadedFilesCard from '../components/UploadedFilesCard'
 import useSignedUploadUrls from '../hooks/useSignedUploadUrls'
 import Money2 from '../components/Money2'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { emptyCargoItem, defaultMeasurementUnitId, isFilledCargoRow } from '../utils/labels'
 import {
@@ -49,11 +51,13 @@ import {
 function ZayavkaDetailPage() {
   const { id } = useParams()
   const { showSuccess } = useToast()
+  const { canEditZayavkaNamesAfterLoading } = useAuth()
   const [search, setSearch] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadState, setLoadState] = useState(null)
   const [editing, setEditing] = useState(false)
+  const [renameMode, setRenameMode] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState('')
   const [units, setUnits] = useState([])
@@ -113,6 +117,7 @@ function ZayavkaDetailPage() {
       setLoadState(null)
       setLoading(true)
       setEditing(false)
+      setRenameMode(false)
       try {
         const response = await fetchZayavka(id)
         if (active) setData(response)
@@ -176,6 +181,86 @@ function ZayavkaDetailPage() {
       setEditing(true)
     } catch (err) {
       setEditError(err.message || 'Tahrirlash uchun maʼlumot yuklanmadi')
+    }
+  }
+
+  // Yuk ortilgandan keyin: faqat nom/model/izoh tahrirlash (alohida ruxsat bilan).
+  async function startRenameEdit() {
+    setEditError('')
+    try {
+      const unitsData = await fetchMeasurementUnits()
+      setUnits(unitsData)
+      const defaultUnit = defaultMeasurementUnitId(unitsData)
+      setCargoRows(
+        cargoItems.length
+          ? cargoItems.map((item) => ({
+              id: item.id,
+              name: item.name || '',
+              model: item.model || '',
+              quantity: String(item.quantity ?? ''),
+              weight: String(item.weight ?? ''),
+              volume_m3: String(item.volume_m3 ?? ''),
+              measurement_unit_id: item.measurement_unit_id
+                ? String(item.measurement_unit_id)
+                : defaultUnit || '',
+              batch: item.batch || '',
+            }))
+          : [emptyCargoItem(defaultUnit)],
+      )
+      setRenameMode(true)
+      setEditing(true)
+    } catch (err) {
+      setEditError(err.message || 'Tahrirlash uchun maʼlumot yuklanmadi')
+    }
+  }
+
+  async function handleSaveRename(event) {
+    event.preventDefault()
+    setSaving(true)
+    setEditError('')
+    try {
+      const hasEmptyName = cargoRows.some((row) => !row.name.trim())
+      if (hasEmptyName) {
+        setEditError('Barcha qatorlarda yuk nomi to\'ldirilgan bo\'lishi kerak')
+        return
+      }
+      const newRows = cargoRows.filter((row) => !row.id && isFilledCargoRow(row))
+      const cargo_items = [
+        ...cargoRows
+          .filter((row) => row.id)
+          .map((row) => ({
+            id: Number(row.id),
+            name: row.name.trim(),
+            model: row.model.trim(),
+            quantity: Number(row.quantity) || 0,
+            weight: Number(row.weight || 0),
+            volume_m3: Number(row.volume_m3 || 0),
+            measurement_unit_id: Number(row.measurement_unit_id) || 0,
+            batch: row.batch.trim(),
+          })),
+        ...newRows.map((row) => ({
+          name: row.name.trim(),
+          model: row.model.trim(),
+          quantity: Number(row.quantity),
+          weight: Number(row.weight || 0),
+          volume_m3: Number(row.volume_m3 || 0),
+          measurement_unit_id: Number(row.measurement_unit_id),
+          batch: row.batch.trim(),
+        })),
+      ]
+      if (cargo_items.length === 0) {
+        setEditError('Kamida bitta yuk qatori kerak')
+        return
+      }
+      await updateZayavkaCargoNames(id, { cargo_items })
+      await reload()
+      setEditing(false)
+      setRenameMode(false)
+      showSuccess('Yuk nomlari saqlandi')
+    } catch (err) {
+      setEditError(err.response?.data?.error || err.message || 'Saqlashda xatolik')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -320,16 +405,35 @@ function ZayavkaDetailPage() {
                   ✎ Tahrirlash
                 </Button>
               )}
+              {!canEdit && canEditZayavkaNamesAfterLoading && (
+                <Button variant="primary" onClick={startRenameEdit}>
+                  ✎ Nomlarni tahrirlash
+                </Button>
+              )}
             </>
           )
         }
       />
 
-      {!canEdit && !editing && <Banner tone="info">Yuk mashinaga ortilgan — zayavkani endi tahrirlab bo&apos;lmaydi.</Banner>}
+      {!canEdit && !editing && (
+        <Banner tone="info">
+          {canEditZayavkaNamesAfterLoading
+            ? "Yuk mashinaga ortilgan — faqat yuk nomi, modeli va izohini tahrirlash mumkin."
+            : "Yuk mashinaga ortilgan — zayavkani endi tahrirlab bo'lmaydi."}
+        </Banner>
+      )}
       {editError && <Banner tone="danger">{editError}</Banner>}
 
-      {editing && form && (
-        <form className="ui-stack" onSubmit={handleSave}>
+      {editing && (renameMode || form) && (
+        <form className="ui-stack" onSubmit={renameMode ? handleSaveRename : handleSave}>
+          {renameMode && (
+            <Banner tone="info">
+              Yuk ortilgan — faqat <strong>nomi</strong>, <strong>modeli</strong> va <strong>izohi</strong> o&apos;zgartiriladi.
+              Soni, og&apos;irlik, hajm va birlik qulflangan. Yangi qator qo&apos;shish mumkin, o&apos;zgarishlar
+              ortilgan miqdorga ta&apos;sir qilmaydi.
+            </Banner>
+          )}
+          {!renameMode && (
           <Card title="Asosiy ma'lumotlar" icon="📝">
             <Fields>
               <Field label="Tender ID, yuk nomi" required>
@@ -419,12 +523,14 @@ function ZayavkaDetailPage() {
               </Field>
             </Fields>
           </Card>
+          )}
 
-          <Card title="Yuklar" icon="📦" count={cargoRows.length}>
+          <Card title={renameMode ? "Yuklar (nom tahrirlash)" : "Yuklar"} icon="📦" count={cargoRows.length}>
             <CargoItemsEditor
               rows={cargoRows}
               units={units}
               showErrors
+              lockExisting={renameMode}
               onChange={(index, field, value) => updateCargoRow(index, { [field]: value })}
               onAdd={() => setCargoRows((prev) => [...prev, emptyCargoItem(defaultMeasurementUnitId(units))])}
               onRemove={(index) =>
@@ -442,6 +548,7 @@ function ZayavkaDetailPage() {
                 variant="ghost"
                 onClick={() => {
                   setEditing(false)
+                  setRenameMode(false)
                   setEditError('')
                 }}
                 disabled={saving}
