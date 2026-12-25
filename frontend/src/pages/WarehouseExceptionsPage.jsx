@@ -15,6 +15,23 @@ import {
 } from '../utils/warehouseExceptions'
 import { formatMoneyWithCny } from '../utils/agentReport'
 import { MONEY_MASK } from '../utils/money'
+import { formatDateTime } from '../utils/formatters'
+import {
+  Badge,
+  Button,
+  Card,
+  Count,
+  Dialog,
+  Dropdown,
+  EmptyState,
+  Field,
+  Fields,
+  InfoGrid,
+  Page,
+  PageHeader,
+  Segmented,
+  Skeleton,
+} from '../ui'
 
 function downloadCsv(filename, rows) {
   const content = rows.map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -204,312 +221,206 @@ function WarehouseExceptionsPage({ warehouseType = 'tashqi' }) {
     }
   }
 
+  const changeWarehouse = (nextWarehouseId) => {
+    setWarehouseId(nextWarehouseId)
+    const next = new URLSearchParams(searchParams)
+    if (nextWarehouseId) next.set('warehouse_id', nextWarehouseId)
+    else next.delete('warehouse_id')
+    next.delete('exception_id')
+    setSearchParams(next, { replace: true })
+  }
+
+  const setFilter = (field, value) => setFilters((current) => ({ ...current, [field]: value }))
+
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <h1>{title}</h1>
-        <p>Ombor kirimidagi nomuvofiqliklar va hisobot</p>
-      </div>
+    <Page>
+      <PageHeader
+        title={title}
+        badges={warehouseId && !loading && <Count>{exceptions.length}</Count>}
+        subtitle="Ombor kirimidagi nomuvofiqliklar va hisobot"
+        actions={
+          warehouseId && (
+            <Button variant="secondary" onClick={handleExportTransactions}>
+              ⬇ Tranzaksiyalar CSV
+            </Button>
+          )
+        }
+      />
 
-      <div className="zayavka-form">
-        <div className="zayavka-form__section">
-          <h2>Filtr</h2>
-          <div className="zayavka-form__main-grid">
-            <label>
-              Ombor
-              <select
-                value={warehouseId}
-                onChange={(event) => {
-                  const nextWarehouseId = event.target.value
-                  setWarehouseId(nextWarehouseId)
-                  const next = new URLSearchParams(searchParams)
-                  if (nextWarehouseId) {
-                    next.set('warehouse_id', nextWarehouseId)
-                  } else {
-                    next.delete('warehouse_id')
-                  }
-                  next.delete('exception_id')
-                  setSearchParams(next, { replace: true })
-                }}
-              >
-                <option value="">Tanlang</option>
-                {warehouses.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Status
-              <select
-                value={filters.status}
-                onChange={(event) =>
-                  setFilters((current) => ({ ...current, status: event.target.value }))
-                }
-              >
-                <option value="">Barchasi</option>
-                {EXCEPTION_STATUSES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Muammo turi
-              <select
-                value={filters.code}
-                onChange={(event) =>
-                  setFilters((current) => ({ ...current, code: event.target.value }))
-                }
-              >
-                <option value="">Barchasi</option>
-                {EXCEPTION_CODES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Dan
-              <input
-                type="date"
-                value={filters.from}
-                onChange={(event) =>
-                  setFilters((current) => ({ ...current, from: event.target.value }))
-                }
-              />
-            </label>
-            <label>
-              Gacha
-              <input
-                type="date"
-                value={filters.to}
-                onChange={(event) =>
-                  setFilters((current) => ({ ...current, to: event.target.value }))
-                }
-              />
-            </label>
-          </div>
-          {warehouseId && (
-            <button type="button" className="secondary-button" onClick={handleExportTransactions}>
-              Tranzaksiyalarni CSV eksport
-            </button>
-          )}
-        </div>
+      <Card>
+        <Fields>
+          <Field label="Ombor" required group>
+            <Dropdown ariaLabel="Ombor" items={warehouses} value={warehouseId} onChange={changeWarehouse} placeholder="Omborni tanlang" />
+          </Field>
+          <Field label="Status">
+            <select className="ui-select" value={filters.status} onChange={(event) => setFilter('status', event.target.value)}>
+              <option value="">Barchasi</option>
+              {EXCEPTION_STATUSES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Muammo turi">
+            <select className="ui-select" value={filters.code} onChange={(event) => setFilter('code', event.target.value)}>
+              <option value="">Barchasi</option>
+              {EXCEPTION_CODES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Sanadan">
+            <input type="date" className="ui-input" value={filters.from} onChange={(event) => setFilter('from', event.target.value)} />
+          </Field>
+          <Field label="Sanagacha">
+            <input type="date" className="ui-input" value={filters.to} onChange={(event) => setFilter('to', event.target.value)} />
+          </Field>
+        </Fields>
+      </Card>
 
-        <div className="zayavka-form__section">
-          <h2>Muammolar ro&apos;yxati</h2>
-          {!warehouseId && <p className="content-message">Avval omborni tanlang</p>}
-          {warehouseId && loading && <p className="content-message">Yuklanmoqda...</p>}
-          {warehouseId && !loading && exceptions.length === 0 && (
-            <p className="content-message">Muammolar topilmadi</p>
-          )}
-          {warehouseId && !loading && exceptions.length > 0 && (
-            <div className="table-wrap table-wrap--fill">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Zayavka</th>
-                    <th>Yuk</th>
-                    <th>Turi</th>
-                    <th>Miqdor</th>
-                    <th>Status</th>
-                    <th>Izoh</th>
-                    <th>Yaratilgan</th>
-                    <th>Amallar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {exceptions.map((item) => (
-                    <tr
-                      key={item.id}
-                      data-exception-id={item.id}
-                      className={item.id === selectedExceptionID ? 'data-table__row--selected' : undefined}
-                    >
-                      <td>{item.id}</td>
-                      <td>
-                        #{item.zayavka_id} {item.zayavka_name || ''}
-                      </td>
-                      <td>{item.cargo_name || `#${item.cargo_item_id}`}</td>
-                      <td>{getExceptionCodeLabel(item.exception_code)}</td>
-                      <td>{item.quantity}</td>
-                      <td>{getExceptionStatusLabel(item.status)}</td>
-                      <td>{item.comment || '-'}</td>
-                      <td className="data-table__date">
-                        {item.created_at
-                          ? new Date(item.created_at).toLocaleString('uz-UZ')
-                          : '-'}
-                      </td>
-                      <td>
-                        <div className="alerts-actions">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            onClick={() => openExceptionDetails(item, 'view')}
-                          >
-                            Ko'rish
-                          </button>
-                          {item.status !== 'resolved' && (
-                            <button
-                              type="button"
-                              className="primary-button"
-                              onClick={() => openExceptionDetails(item, 'edit')}
-                            >
-                              Yopish
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {resolveDialog && (
-        <div
-          className="dialog-overlay"
-          onClick={resolving ? undefined : closeResolveDialog}
-        >
-          <div
-            className="dialog-card dialog-card--resolve"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="dialog-card__titlebar dialog-card__titlebar--kirim">
-              <div>
-                <h2 className="dialog-card__title">Muammoni yopish</h2>
-                <p className="kirim-accept-dialog__subtitle">
-                  {resolveDialog.item?.cargo_name || `Yuk #${resolveDialog.item?.cargo_item_id}`}
-                  {resolveDialog.item?.zayavka_id
-                    ? ` · Zayavka #${resolveDialog.item.zayavka_id}`
-                    : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="kirim-accept-dialog__close"
-                disabled={resolving}
-                onClick={closeResolveDialog}
-                aria-label="Yopish"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="dialog-card__body">
-              <div className="resolve-dialog__summary">
-                <div className="resolve-dialog__stat">
-                  <span className="resolve-dialog__stat-label">Muammo turi</span>
-                  <strong>
-                    {getExceptionCodeLabel(resolveDialog.item?.exception_code)}
-                  </strong>
-                </div>
-                <div className="resolve-dialog__stat">
-                  <span className="resolve-dialog__stat-label">Miqdor</span>
-                  <strong>{resolveDialog.item?.quantity ?? '-'}</strong>
-                </div>
-                <div className="resolve-dialog__stat">
-                  <span className="resolve-dialog__stat-label">Holat</span>
-                  <strong>{getExceptionStatusLabel(resolveDialog.item?.status)}</strong>
-                </div>
-                <div className="resolve-dialog__stat resolve-dialog__stat--wide">
-                  <span className="resolve-dialog__stat-label">Izoh</span>
-                  <strong>{resolveDialog.item?.comment || '—'}</strong>
-                </div>
-                <div className="resolve-dialog__stat">
-                  <span className="resolve-dialog__stat-label">Summa</span>
-                  <strong>
-                    {canViewWarehouseCosts
-                      ? formatMoneyWithCny(
-                          resolveDialog.item?.amount_usd,
-                          resolveDialog.item?.amount_cny,
-                          resolveDialog.item?.usd_cny_rate,
-                        )
-                      : MONEY_MASK}
-                  </strong>
-                </div>
-              </div>
-
-              {resolveDialog.mode !== 'view' && (
-                <>
-                  <p className="resolve-dialog__section-title">Yangi status</p>
-                  <div className="resolve-dialog__status-group" role="group" aria-label="Status">
-                    <button
-                      type="button"
-                      className={`resolve-dialog__status-btn${
-                        resolveDialog.status === 'under_review' ? ' is-active' : ''
-                      }`}
-                      disabled={resolving}
-                      onClick={() =>
-                        setResolveDialog((current) => ({ ...current, status: 'under_review' }))
-                      }
-                    >
-                      Ko&apos;rib chiqilmoqda
-                    </button>
-                    <button
-                      type="button"
-                      className={`resolve-dialog__status-btn resolve-dialog__status-btn--resolved${
-                        resolveDialog.status === 'resolved' ? ' is-active' : ''
-                      }`}
-                      disabled={resolving}
-                      onClick={() =>
-                        setResolveDialog((current) => ({ ...current, status: 'resolved' }))
-                      }
-                    >
-                      Yopilgan
-                    </button>
-                  </div>
-
-                  <label className="resolve-dialog__field">
-                    <span>Yechim izohi</span>
-                    <textarea
-                      rows={4}
-                      placeholder="Qanday yechim qo'llanilganini yozing..."
-                      value={resolveDialog.resolution_comment}
-                      disabled={resolving}
-                      onChange={(event) =>
-                        setResolveDialog((current) => ({
-                          ...current,
-                          resolution_comment: event.target.value,
-                        }))
-                      }
-                    />
-                  </label>
-                </>
-              )}
-
-              <div className="dialog-card__actions kirim-accept-dialog__actions">
-                <button
-                  type="button"
-                  className="ghost-button"
-                  disabled={resolving}
-                  onClick={closeResolveDialog}
-                >
-                  {resolveDialog.mode === 'view' ? 'Yopish' : 'Bekor qilish'}
-                </button>
-                {resolveDialog.mode !== 'view' && (
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={resolving}
-                    onClick={handleResolve}
+      <Card title="Muammolar ro'yxati" icon="⚠" count={exceptions.length}>
+        {!warehouseId && <EmptyState>Avval omborni tanlang</EmptyState>}
+        {warehouseId && loading && <Skeleton rows={4} />}
+        {warehouseId && !loading && exceptions.length === 0 && <EmptyState>Muammolar topilmadi</EmptyState>}
+        {warehouseId && !loading && exceptions.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Zayavka</th>
+                  <th>Yuk</th>
+                  <th>Turi</th>
+                  <th className="ui-num">Miqdor</th>
+                  <th>Status</th>
+                  <th>Izoh</th>
+                  <th>Yaratilgan</th>
+                  <th className="ui-col-actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {exceptions.map((item) => (
+                  <tr
+                    key={item.id}
+                    data-exception-id={item.id}
+                    className={item.id === selectedExceptionID ? 'is-selected' : item.status !== 'resolved' ? 'is-issue' : undefined}
                   >
-                    {resolving ? 'Saqlanmoqda...' : 'Saqlash'}
-                  </button>
-                )}
-              </div>
-            </div>
+                    <td className="ui-muted">{item.id}</td>
+                    <td>
+                      #{item.zayavka_id} {item.zayavka_name || ''}
+                    </td>
+                    <td>{item.cargo_name || `#${item.cargo_item_id}`}</td>
+                    <td>
+                      <Badge tone="danger">{getExceptionCodeLabel(item.exception_code)}</Badge>
+                    </td>
+                    <td className="ui-num">{item.quantity}</td>
+                    <td>
+                      <Badge tone={item.status === 'resolved' ? 'success' : item.status === 'under_review' ? 'warn' : undefined}>
+                        {getExceptionStatusLabel(item.status)}
+                      </Badge>
+                    </td>
+                    <td>{item.comment || '—'}</td>
+                    <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                    <td className="ui-col-actions">
+                      <div className="ui-row">
+                        <Button variant="ghost" size="sm" onClick={() => openExceptionDetails(item, 'view')}>
+                          Ko&apos;rish
+                        </Button>
+                        {item.status !== 'resolved' && (
+                          <Button variant="primary" size="sm" onClick={() => openExceptionDetails(item, 'edit')}>
+                            Yopish
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      )}
-    </section>
+        )}
+      </Card>
+
+      <Dialog
+        open={Boolean(resolveDialog)}
+        title={
+          resolveDialog && (
+            <>
+              {resolveDialog.mode === 'view' ? 'Muammo tafsiloti' : 'Muammoni yopish'}
+              <span className="ui-muted">
+                {' '}
+                · {resolveDialog.item?.cargo_name || `Yuk #${resolveDialog.item?.cargo_item_id}`}
+                {resolveDialog.item?.zayavka_id ? ` · Zayavka #${resolveDialog.item.zayavka_id}` : ''}
+              </span>
+            </>
+          )
+        }
+        tone={resolveDialog?.mode === 'view' ? undefined : 'danger'}
+        busy={resolving}
+        onClose={closeResolveDialog}
+        actions={
+          <>
+            <Button variant="ghost" disabled={resolving} onClick={closeResolveDialog}>
+              {resolveDialog?.mode === 'view' ? 'Yopish' : 'Bekor qilish'}
+            </Button>
+            {resolveDialog?.mode !== 'view' && (
+              <Button variant="primary" disabled={resolving} onClick={handleResolve}>
+                {resolving ? 'Saqlanmoqda...' : 'Saqlash'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {resolveDialog && (
+          <>
+            <InfoGrid
+              items={[
+                { label: 'Muammo turi', value: getExceptionCodeLabel(resolveDialog.item?.exception_code) },
+                { label: 'Miqdor', value: resolveDialog.item?.quantity ?? '—' },
+                { label: 'Holat', value: getExceptionStatusLabel(resolveDialog.item?.status) },
+                {
+                  label: 'Summa',
+                  value: canViewWarehouseCosts
+                    ? formatMoneyWithCny(resolveDialog.item?.amount_usd, resolveDialog.item?.amount_cny, resolveDialog.item?.usd_cny_rate)
+                    : MONEY_MASK,
+                },
+                { label: 'Izoh', value: resolveDialog.item?.comment || '—' },
+              ]}
+            />
+            {resolveDialog.mode !== 'view' && (
+              <>
+                <Field label="Yangi status" group>
+                  <Segmented
+                    label="Status"
+                    value={resolveDialog.status}
+                    onChange={(value) => setResolveDialog((current) => ({ ...current, status: value }))}
+                    options={[
+                      { value: 'under_review', label: "Ko'rib chiqilmoqda" },
+                      { value: 'resolved', label: 'Yopilgan' },
+                    ]}
+                  />
+                </Field>
+                <Field label="Yechim izohi">
+                  <textarea
+                    rows={3}
+                    className="ui-textarea"
+                    placeholder="Qanday yechim qo'llanilganini yozing..."
+                    value={resolveDialog.resolution_comment}
+                    disabled={resolving}
+                    onChange={(event) =>
+                      setResolveDialog((current) => ({ ...current, resolution_comment: event.target.value }))
+                    }
+                  />
+                </Field>
+              </>
+            )}
+          </>
+        )}
+      </Dialog>
+    </Page>
   )
 }
 

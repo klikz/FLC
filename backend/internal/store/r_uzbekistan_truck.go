@@ -67,7 +67,7 @@ func (r *Repo) addCargoCostDetailAndAggregateTx(
 		`INSERT INTO cargo_unit_costs (
 			cargo_item_id, agent_id, tracking_id, warehouse_transfer_id, shipped_quantity,
 			amount_usd, usd_cny_rate, amount_cny, unit_cost, unit_cost_cny, weight_kg, volume_m3
-		) VALUES ($1, $2, NULLIF($3, 0), NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11, $12)`,
+		) VALUES ($1, NULLIF($2, 0), NULLIF($3, 0), NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11, $12)`,
 		cargoItemID,
 		agentID,
 		trackingID,

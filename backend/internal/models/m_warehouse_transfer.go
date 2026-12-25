@@ -16,8 +16,10 @@ type WarehouseTransferLineInput struct {
 type CreateWarehouseTransferRequest struct {
 	FromWarehouseID     int64                        `json:"from_warehouse_id" binding:"required"`
 	ToWarehouseID       int64                        `json:"to_warehouse_id" binding:"required"`
-	AgentID             int64                        `json:"agent_id" binding:"required"`
-	CarNumber           string                       `json:"car_number" binding:"required"`
+	AgentID             int64                        `json:"agent_id"`
+	TruckID             int64                        `json:"truck_id"`
+	CarNumber           string                       `json:"car_number"`
+	DriverPhone         string                       `json:"-"`
 	LoadingDate         string                       `json:"loading_date" binding:"required"`
 	ExpectedArrivalDate string                       `json:"expected_arrival_date" binding:"required"`
 	DriverName          string                       `json:"driver_name"`
@@ -30,7 +32,11 @@ type CreateWarehouseTransferRequest struct {
 	ExtraCostsCNY       float64                      `json:"extra_costs_cny" binding:"gte=0"`
 	AgentAmountUSD      float64                      `json:"agent_amount_usd" binding:"gte=0"`
 	AgentAmountCNY      float64                      `json:"agent_amount_cny" binding:"gte=0"`
+	DeclarantAgentID    int64                        `json:"declarant_agent_id"`
+	DeclarantAmountUSD  float64                      `json:"declarant_amount_usd" binding:"gte=0"`
+	DeclarantAmountCNY  float64                      `json:"declarant_amount_cny" binding:"gte=0"`
 	UsdCnyRate          float64                      `json:"usd_cny_rate" binding:"gte=0"`
+	GPSDevice           string                       `json:"gps_device"`
 	Lines               []WarehouseTransferLineInput `json:"lines" binding:"required,min=1"`
 }
 
@@ -66,10 +72,13 @@ type WarehouseTransfer struct {
 	ToWarehouseName     string                  `json:"to_warehouse_name,omitempty"`
 	AgentID             int64                   `json:"agent_id,omitempty"`
 	AgentName           string                  `json:"agent_name,omitempty"`
+	DeclarantAgentID    int64                   `json:"declarant_agent_id,omitempty"`
+	DeclarantAgentName  string                  `json:"declarant_agent_name,omitempty"`
 	CarNumber           string                  `json:"car_number"`
 	LoadingDate         string                  `json:"loading_date"`
 	ExpectedArrivalDate string                  `json:"expected_arrival_date,omitempty"`
 	DriverName          string                  `json:"driver_name,omitempty"`
+	GPSDevice           string                  `json:"gps_device,omitempty"`
 	TruckProfile        string                  `json:"truck_profile,omitempty"`
 	MaxWeightKg         float64                 `json:"max_weight_kg,omitempty"`
 	MaxVolumeM3         float64                 `json:"max_volume_m3,omitempty"`
@@ -82,6 +91,8 @@ type WarehouseTransfer struct {
 	AgentAmountUSD    float64 `json:"agent_amount_usd,omitempty"`
 	AgentAmountCNY    float64 `json:"agent_amount_cny,omitempty"`
 	AgentCurrency     string  `json:"agent_currency,omitempty"`
+	DeclarantAmountUSD float64 `json:"declarant_amount_usd,omitempty"`
+	DeclarantAmountCNY float64 `json:"declarant_amount_cny,omitempty"`
 	Status            string  `json:"status"`
 	CreatedBy           int64                   `json:"created_by,omitempty"`
 	CreatedAt           string                  `json:"created_at,omitempty"`

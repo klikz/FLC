@@ -21,3 +21,9 @@ secret = "FLC_MusayevSD_Secret_KEy!@#"
 [log]
 file = "flc.log"
 level = "info"
+
+[gps]
+# GT06 TCP server porti: tracker shu portga ulanadi (SERVER,0,<IP>,5006,0#). Bo'sh = o'chiq
+tcp_port = "5006"
+# USB sozlashda default server adresi (host:port); keyin oxirgi kiritilgani ishlatiladi
+public_server = "5.133.121.155:5006"

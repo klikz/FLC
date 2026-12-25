@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchWarehouseBalance, fetchWarehouseExceptions, fetchWarehouses } from '../services/api'
-import {
-  getExceptionCodeLabel,
-  getExceptionStatusLabel,
-} from '../utils/warehouseExceptions'
+import { formatDateTime } from '../utils/formatters'
+import { getExceptionCodeLabel, getExceptionStatusLabel } from '../utils/warehouseExceptions'
+import { Badge, Button, Card, Count, Dialog, Dropdown, EmptyState, InfoGrid, Page, PageHeader, SearchInput, Skeleton } from '../ui'
 
 const STATUS_LABELS = {
   omborda: 'Omborda',
@@ -23,6 +22,7 @@ function BalansPage({ warehouseType = 'tashqi' }) {
   const [loadingBalance, setLoadingBalance] = useState(false)
   const [exceptionDialog, setExceptionDialog] = useState(null)
   const [loadingExceptions, setLoadingExceptions] = useState(false)
+  const [search, setSearch] = useState('')
 
   const title = warehouseType === 'ichki' ? 'Ichki ombor — Balans' : 'Tashqi ombor — Balans'
   const subtitle =
@@ -132,82 +132,71 @@ function BalansPage({ warehouseType = 'tashqi' }) {
     navigate(`${base}/${warehouseId}/${item.id}`)
   }
 
-  return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
-          {warehouse && (
-            <p className="content-card__meta">
-              Jami: {warehouse.balance_item_count || 0} ta yuk pozitsiyasi
-            </p>
-          )}
-        </div>
-        <div className="warehouse-picker" role="group" aria-label="Ombor tanlash">
-          {loadingWarehouses && <p className="content-message">Omborlar yuklanmoqda...</p>}
-          {!loadingWarehouses && warehouses.length === 0 && (
-            <p className="content-message">Ombor topilmadi</p>
-          )}
-          {!loadingWarehouses &&
-            warehouses.map((item) => {
-              const selected = String(warehouseId) === String(item.id)
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`warehouse-picker__btn${selected ? ' is-active' : ''}`}
-                  aria-pressed={selected}
-                  onClick={() => setWarehouseId(String(item.id))}
-                >
-                  {item.name}
-                </button>
-              )
-            })}
-        </div>
-      </div>
+  const filteredItems = balanceItems.filter((item) => {
+    const query = search.trim().toLowerCase()
+    if (!query) return true
+    return [item.name, item.model, item.batch, item.zayavka_name, `#${item.zayavka_id}`]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(query))
+  })
 
-      <div className="zayavka-form">
-        <div className="zayavka-form__section">
-          <h2>Ombordagi yuklar</h2>
-          {!warehouseId && !loadingWarehouses && (
-            <p className="content-message">Avval omborni tanlang</p>
+  return (
+    <Page>
+      <PageHeader
+        title={title}
+        badges={warehouse && <Count>{warehouse.balance_item_count || 0}</Count>}
+        subtitle={subtitle}
+        actions={
+          <>
+            <SearchInput
+              placeholder="Yuk, model, zayavka, batch..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              data-no-expand
+            />
+            <div className="ui-page__picker">
+              <Dropdown
+                ariaLabel="Ombor"
+                items={warehouses}
+                value={warehouseId}
+                onChange={setWarehouseId}
+                placeholder={loadingWarehouses ? 'Yuklanmoqda...' : 'Omborni tanlang'}
+                emptyLabel="Ombor topilmadi"
+              />
+            </div>
+          </>
+        }
+      />
+
+      <Card flush>
+        <div className="ui-card__pad ui-card__pad--top">
+          {!warehouseId && !loadingWarehouses && <EmptyState>Avval omborni tanlang</EmptyState>}
+          {warehouseId && loadingBalance && <Skeleton rows={5} />}
+          {warehouseId && !loadingBalance && balanceItems.length === 0 && <EmptyState>Bu omborda yuklar topilmadi</EmptyState>}
+          {warehouseId && !loadingBalance && balanceItems.length > 0 && filteredItems.length === 0 && (
+            <EmptyState>Qidiruv bo&apos;yicha topilmadi</EmptyState>
           )}
-          {warehouseId && loadingBalance && (
-            <p className="content-message">Balans yuklanmoqda...</p>
-          )}
-          {warehouseId && !loadingBalance && balanceItems.length === 0 && (
-            <p className="content-message">Bu omborda yuklar topilmadi</p>
-          )}
-          {warehouseId && !loadingBalance && balanceItems.length > 0 && (
-            <div className="table-wrap table-wrap--fill">
-              <table className="data-table">
+          {warehouseId && !loadingBalance && filteredItems.length > 0 && (
+            <div className="ui-table-wrap ui-table-wrap--tall">
+              <table className="ui-table ui-table--clickable">
                 <thead>
                   <tr>
+                    <th>Yuk</th>
                     <th>Zayavka</th>
-                    <th>Nomi</th>
-                    <th>Model</th>
-                    <th>Ortilgan</th>
-                    <th>Qabul qilingan</th>
-                    <th>Mavjud</th>
-                    <th>Birlik</th>
-                    <th>Batch</th>
+                    <th className="ui-num">Ortilgan</th>
+                    <th className="ui-num">Qabul</th>
+                    <th className="ui-num">Mavjud</th>
+                    <th>Izoh</th>
                     <th>Status</th>
-                    <th>Tracking</th>
                     <th>Qabul sanasi</th>
-                    <th>Muammo</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {balanceItems.map((item) => (
+                  {filteredItems.map((item) => (
                     <tr
                       key={item.id}
-                      className={[
-                        item.has_open_exception ? 'data-table__row--exception' : '',
-                        'data-table__row--clickable',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
+                      className={item.has_open_exception ? 'is-issue' : undefined}
                       onClick={() => openBalanceDetail(item)}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
@@ -219,36 +208,44 @@ function BalansPage({ warehouseType = 'tashqi' }) {
                       role="link"
                     >
                       <td>
-                        #{item.zayavka_id} {item.zayavka_name || ''}
-                      </td>
-                      <td>{item.name}</td>
-                      <td>{item.model || '-'}</td>
-                      <td>{item.shipped_quantity ?? '-'}</td>
-                      <td>{item.accepted_quantity ?? item.quantity}</td>
-                      <td>{item.available_quantity ?? item.quantity}</td>
-                      <td>{item.measurement_unit || '-'}</td>
-                      <td>{item.batch || '-'}</td>
-                      <td>{STATUS_LABELS[item.status] || item.status}</td>
-                      <td>#{item.tracking_id}</td>
-                      <td className="data-table__date">
-                        {item.created_at
-                          ? new Date(item.created_at).toLocaleString('uz-UZ')
-                          : '-'}
+                        <div className="ui-cell">
+                          <strong>{item.name}</strong>
+                          {item.model && <small>{item.model}</small>}
+                        </div>
                       </td>
                       <td>
-                        {item.has_open_exception ? (
-                          <button
-                            type="button"
-                            className="zayavka-issue-label zayavka-issue-label--button"
+                        <div className="ui-cell">
+                          <span>
+                            #{item.zayavka_id} {item.zayavka_name || ''}
+                          </span>
+                          <small>Tracking #{item.tracking_id}</small>
+                        </div>
+                      </td>
+                      <td className="ui-num">{item.shipped_quantity ?? '—'}</td>
+                      <td className="ui-num">{item.accepted_quantity ?? item.quantity}</td>
+                      <td className="ui-num">
+                        <strong>{item.available_quantity ?? item.quantity}</strong>{' '}
+                        <span className="ui-muted">{item.measurement_unit || ''}</span>
+                      </td>
+                      <td>{item.batch || '—'}</td>
+                      <td>
+                        <Badge tone={item.status === 'omborda' ? 'success' : item.status === 'yolda_ichki' ? 'violet' : undefined}>
+                          {STATUS_LABELS[item.status] || item.status}
+                        </Badge>
+                      </td>
+                      <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                      <td className="ui-col-actions">
+                        {item.has_open_exception && (
+                          <Button
+                            variant="danger"
+                            size="sm"
                             onClick={(event) => {
                               event.stopPropagation()
                               openExceptionDialog(item)
                             }}
                           >
-                            Muammo
-                          </button>
-                        ) : (
-                          '-'
+                            ⚠ Muammo
+                          </Button>
                         )}
                       </td>
                     </tr>
@@ -258,70 +255,45 @@ function BalansPage({ warehouseType = 'tashqi' }) {
             </div>
           )}
         </div>
-      </div>
+      </Card>
 
-      {exceptionDialog && (
-        <div className="dialog-overlay" onClick={closeExceptionDialog}>
-          <div
-            className="dialog-card dialog-card--kirim"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="dialog-card__titlebar dialog-card__titlebar--kirim">
-              <div>
-                <h2 className="dialog-card__title">Muammo tafsiloti</h2>
-                <p className="kirim-accept-dialog__subtitle">
-                  {exceptionDialog.item.name}
-                  {exceptionDialog.item.model ? ` · ${exceptionDialog.item.model}` : ''}
-                  {` · Zayavka #${exceptionDialog.item.zayavka_id}`}
-                </p>
-              </div>
-              <button type="button" className="ghost-button" onClick={closeExceptionDialog}>
-                Yopish
-              </button>
-            </div>
-            <div className="dialog-card__body">
-              {loadingExceptions && <p className="content-message">Yuklanmoqda...</p>}
-              {!loadingExceptions && exceptionDialog.exceptions.length === 0 && (
-                <p className="content-message">Ochiq muammo topilmadi</p>
-              )}
-              {!loadingExceptions && exceptionDialog.exceptions.length > 0 && (
-                <div className="exception-detail-list">
-                  {exceptionDialog.exceptions.map((exception) => (
-                    <article key={exception.id} className="exception-detail-card">
-                      <div className="exception-detail-card__row">
-                        <span className="exception-detail-card__label">Turi</span>
-                        <strong>{getExceptionCodeLabel(exception.exception_code)}</strong>
-                      </div>
-                      <div className="exception-detail-card__row">
-                        <span className="exception-detail-card__label">Miqdor</span>
-                        <strong>{exception.quantity}</strong>
-                      </div>
-                      <div className="exception-detail-card__row">
-                        <span className="exception-detail-card__label">Status</span>
-                        <strong>{getExceptionStatusLabel(exception.status)}</strong>
-                      </div>
-                      <div className="exception-detail-card__row">
-                        <span className="exception-detail-card__label">Izoh</span>
-                        <span>{exception.comment || '-'}</span>
-                      </div>
-                      <div className="exception-detail-card__row">
-                        <span className="exception-detail-card__label">Yozgan</span>
-                        <span>
-                          {exception.created_by_username || '-'}
-                          {exception.created_at
-                            ? ` · ${new Date(exception.created_at).toLocaleString('uz-UZ')}`
-                            : ''}
-                        </span>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </section>
+      <Dialog
+        open={Boolean(exceptionDialog)}
+        title={
+          exceptionDialog && (
+            <>
+              Muammo tafsiloti
+              <span className="ui-muted">
+                {' '}
+                · {exceptionDialog.item.name}
+                {exceptionDialog.item.model ? ` · ${exceptionDialog.item.model}` : ''} · Zayavka #{exceptionDialog.item.zayavka_id}
+              </span>
+            </>
+          )
+        }
+        size="wide"
+        onClose={closeExceptionDialog}
+      >
+        {loadingExceptions && <Skeleton rows={2} />}
+        {!loadingExceptions && exceptionDialog?.exceptions.length === 0 && <EmptyState>Ochiq muammo topilmadi</EmptyState>}
+        {!loadingExceptions &&
+          exceptionDialog?.exceptions.map((exception) => (
+            <InfoGrid
+              key={exception.id}
+              items={[
+                { label: 'Turi', value: getExceptionCodeLabel(exception.exception_code) },
+                { label: 'Miqdor', value: exception.quantity },
+                { label: 'Status', value: getExceptionStatusLabel(exception.status) },
+                { label: 'Izoh', value: exception.comment || '—' },
+                {
+                  label: 'Yozgan',
+                  value: `${exception.created_by_username || '—'}${exception.created_at ? ` · ${formatDateTime(exception.created_at)}` : ''}`,
+                },
+              ]}
+            />
+          ))}
+      </Dialog>
+    </Page>
   )
 }
 

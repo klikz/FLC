@@ -15,6 +15,7 @@ import {
   OMBOR_KINDS,
   payableKey,
 } from '../utils/moliya'
+import { Card, EmptyState, Field, Fields, Page, PageHeader, Skeleton } from '../ui'
 
 const emptySummary = {
   balance_usd: 0,
@@ -52,7 +53,6 @@ function MoliyaOmborPage() {
       if (filters.to) params.to = filters.to
       if (filters.include_voided) params.include_voided = '1'
       const data = await fetchCashMovements(params)
-      setWarehouses(data.warehouses || [])
       setMovements(data.movements || [])
       setSummary(data.summary || emptySummary)
     } catch {
@@ -102,7 +102,8 @@ function MoliyaOmborPage() {
 
   useEffect(() => {
     let active = true
-    fetchWarehouses()
+    // Ro'yxatda faqat tashqi omborlar ko'rinadi (ichki omborda xarajat yo'q).
+    fetchWarehouses('tashqi')
       .then((data) => {
         if (active && Array.isArray(data)) setWarehouses(data)
       })
@@ -138,108 +139,101 @@ function MoliyaOmborPage() {
   }
 
   return (
-    <section className="content-card content-card--fill moliya-page">
-      <div className="moliya-top">
-        <div className="moliya-top__title">
-          <h1>Moliya — Ombor</h1>
-          <p>Ombor xarajatlariga to&apos;lov (agentdan mustaqil)</p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader title="Moliya — Ombor" subtitle="Ombor xarajatlariga to'lov (agentdan mustaqil)" />
 
       <MoliyaSummary summary={summary} />
 
-      <div className="moliya-toolbar">
-        <select
-          value={filters.warehouse_id}
-          onChange={(e) => setFilters((c) => ({ ...c, warehouse_id: e.target.value }))}
-        >
-          <option value="">Ombor</option>
-          {warehouses.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          value={filters.from}
-          onChange={(e) => setFilters((c) => ({ ...c, from: e.target.value }))}
-        />
-        <input
-          type="date"
-          value={filters.to}
-          onChange={(e) => setFilters((c) => ({ ...c, to: e.target.value }))}
-        />
-        <label className="moliya-toolbar__check">
-          <input
-            type="checkbox"
-            checked={filters.include_voided}
-            onChange={(e) => setFilters((c) => ({ ...c, include_voided: e.target.checked }))}
-          />
-          Bekorlar
-        </label>
-      </div>
-
-      <div className="moliya-unpaid">
-        <div className="moliya-party-balance">
-          <div className="moliya-party-balance__item">
-            <span>To&apos;lanmagan jami</span>
-            <strong>{formatMoneyWithCny(unpaidTotal.usd, unpaidTotal.cny)}</strong>
-          </div>
-        </div>
-        <h2 className="moliya-unpaid__title">Ombor xarajatlari</h2>
-        {payableLoading ? (
-          <p className="content-message">Yuklanmoqda...</p>
-        ) : payableItems.length === 0 ? (
-          <p className="content-message">To&apos;lanadigan yozuv yo&apos;q</p>
-        ) : (
-          <table className="moliya-unpaid__table">
-            <thead>
-              <tr>
-                <th>Manba</th>
-                <th>Ombor</th>
-                <th>Zayavka</th>
-                <th>Mijoz</th>
-                <th>Ombor qoldiq</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payableItems.map((item) => (
-                <tr
-                  key={payableKey(item)}
-                  className="moliya-unpaid__row"
-                  onClick={() => openDetail(item)}
-                >
-                  <td>{item.label}</td>
-                  <td>{item.warehouse_name || '—'}</td>
-                  <td>{item.zayavka_name || (item.zayavka_id ? `#${item.zayavka_id}` : '—')}</td>
-                  <td>{formatPayableClients(item.clients)}</td>
-                  <td
-                    className={
-                      hasWarehouseRemaining(item)
-                        ? 'moliya-unpaid__remaining--neg'
-                        : undefined
-                    }
-                  >
-                    {formatMoneyWithCny(
-                      item.warehouse_remaining_usd,
-                      item.warehouse_remaining_cny,
-                    )}
-                  </td>
-                </tr>
+      <Card>
+        <Fields>
+          <Field label="Ombor">
+            <select
+              className="ui-select"
+              value={filters.warehouse_id}
+              onChange={(e) => setFilters((c) => ({ ...c, warehouse_id: e.target.value }))}
+            >
+              <option value="">Barcha omborlar</option>
+              {warehouses.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
               ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+            </select>
+          </Field>
+          <Field label="Sanadan">
+            <input type="date" className="ui-input" value={filters.from} onChange={(e) => setFilters((c) => ({ ...c, from: e.target.value }))} />
+          </Field>
+          <Field label="Sanagacha">
+            <input type="date" className="ui-input" value={filters.to} onChange={(e) => setFilters((c) => ({ ...c, to: e.target.value }))} />
+          </Field>
+          <label className="ui-field ui-check-field">
+            <input
+              type="checkbox"
+              className="ui-check"
+              checked={filters.include_voided}
+              onChange={(e) => setFilters((c) => ({ ...c, include_voided: e.target.checked }))}
+            />
+            Bekor qilinganlarni ko&apos;rsatish
+          </label>
+        </Fields>
+      </Card>
 
-      <MoliyaMovementsTable
-        movements={movements}
-        emptyMessage={emptyMessage}
-        voidingId={voidingId}
-        onVoid={handleVoid}
-      />
-    </section>
+      <Card
+        title="Ombor xarajatlari"
+        icon="🧾"
+        count={payableItems.length}
+        actions={
+          <span className="ui-muted ui-text-sm">
+            To&apos;lanmagan jami: <strong className="ui-amount--out">{formatMoneyWithCny(unpaidTotal.usd, unpaidTotal.cny)}</strong>
+          </span>
+        }
+      >
+        {payableLoading ? (
+          <Skeleton rows={3} />
+        ) : payableItems.length === 0 ? (
+          <EmptyState>To&apos;lanadigan yozuv yo&apos;q</EmptyState>
+        ) : (
+          <div className="ui-table-wrap">
+            <table className="ui-table ui-table--clickable">
+              <thead>
+                <tr>
+                  <th>Manba</th>
+                  <th>Ombor</th>
+                  <th>Zayavka</th>
+                  <th>Mijoz</th>
+                  <th className="ui-num">Ombor qoldiq</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payableItems.map((item) => (
+                  <tr key={payableKey(item)} onClick={() => openDetail(item)}>
+                    <td>
+                      <strong>{item.label}</strong>
+                    </td>
+                    <td>{item.warehouse_name || '—'}</td>
+                    <td>{item.zayavka_name || (item.zayavka_id ? `#${item.zayavka_id}` : '—')}</td>
+                    <td className="ui-text-sm">{formatPayableClients(item.clients)}</td>
+                    <td className={`ui-num${hasWarehouseRemaining(item) ? ' ui-amount--out' : ''}`}>
+                      {formatMoneyWithCny(item.warehouse_remaining_usd, item.warehouse_remaining_cny)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Ombor harakatlari" icon="↔" count={movements.length}>
+        {loading ? (
+          <Skeleton rows={4} />
+        ) : emptyMessage ? (
+          <EmptyState>{emptyMessage}</EmptyState>
+        ) : (
+          <MoliyaMovementsTable movements={movements} voidingId={voidingId} onVoid={handleVoid} />
+        )}
+      </Card>
+    </Page>
   )
 }
 

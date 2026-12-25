@@ -15,6 +15,21 @@ export function getAgentLedgerEntryTypeLabel(entryType) {
   }
 }
 
+export function getWarehouseLedgerEntryTypeLabel(entryType) {
+  switch (entryType) {
+    case 'warehouse_tracking_charge':
+      return 'Ombor — yuk qabuli'
+    case 'warehouse_transfer_charge':
+      return 'Ombor — ichki yuklash'
+    case 'warehouse_extra_charge':
+      return 'Ombor — qo\'shimcha xarajat'
+    case 'warehouse_payment':
+      return "Ombor — to'lov"
+    default:
+      return entryType || '-'
+  }
+}
+
 export function getAgentLedgerSourceLabel(entry) {
   if (entry.entry_type === 'tracking_charge' && entry.tracking_id) {
     return `Tracking #${entry.tracking_id}`

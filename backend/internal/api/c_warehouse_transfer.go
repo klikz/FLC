@@ -58,11 +58,17 @@ func (s *ServerModel) CreateWarehouseTransfer(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
-	request.CarNumber = strings.TrimSpace(request.CarNumber)
+	truck, ok := s.requireTruck(c, request.TruckID)
+	if !ok {
+		return
+	}
+	request.CarNumber = truck.PlateNumber
+	request.DriverName = truck.DriverName
+	request.DriverPhone = truck.DriverPhone
 	request.LoadingDate = strings.TrimSpace(request.LoadingDate)
 	request.ExpectedArrivalDate = strings.TrimSpace(request.ExpectedArrivalDate)
 	if request.CarNumber == "" || request.LoadingDate == "" || request.ExpectedArrivalDate == "" ||
-		request.AgentID <= 0 || len(request.Lines) == 0 {
+		len(request.Lines) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
@@ -73,7 +79,14 @@ func (s *ServerModel) CreateWarehouseTransfer(c *gin.Context) {
 	if !s.canViewWarehouseCosts(c) {
 		request.AmountUSD = 0
 		request.ExtraCostsUSD = 0
+		request.AgentAmountUSD = 0
+		request.AgentAmountCNY = 0
+		request.AmountCNY = 0
+		request.ExtraCostsCNY = 0
+		request.DeclarantAmountUSD = 0
+		request.DeclarantAmountCNY = 0
 		for i := range request.Lines {
+			request.Lines[i].AmountCNY = 0
 			request.Lines[i].AmountUSD = 0
 		}
 	}
@@ -91,6 +104,8 @@ func (s *ServerModel) CreateWarehouseTransfer(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "cargo has open exception"})
 		case store.ErrBalanceNotAvailable:
 			c.JSON(http.StatusConflict, gin.H{"error": "balance not available"})
+		case store.ErrGpsDeviceNotFound:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "gps device not found"})
 		case store.ErrInvalidArrivalDate:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expected arrival date"})
 		case store.ErrAmountMismatch:
@@ -156,7 +171,17 @@ func (s *ServerModel) WarehouseTransferDetail(c *gin.Context) {
 	})
 }
 
+// AddWarehouseTransferExtraCost: deklarant qo'shimcha to'lovi (deklarant agent balansiga).
 func (s *ServerModel) AddWarehouseTransferExtraCost(c *gin.Context) {
+	s.addWarehouseTransferCost(c, false)
+}
+
+// AddWarehouseTransferFuraCost: fura uchun qo'shimcha to'lov (mijoz balansidan yechiladi).
+func (s *ServerModel) AddWarehouseTransferFuraCost(c *gin.Context) {
+	s.addWarehouseTransferCost(c, true)
+}
+
+func (s *ServerModel) addWarehouseTransferCost(c *gin.Context, fura bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
@@ -169,7 +194,7 @@ func (s *ServerModel) AddWarehouseTransferExtraCost(c *gin.Context) {
 		return
 	}
 	request.Comment = strings.TrimSpace(request.Comment)
-	if request.AmountUSD <= 0 || request.Comment == "" {
+	if (request.AmountUSD <= 0 && request.AmountCNY <= 0) || request.Comment == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
@@ -181,13 +206,21 @@ func (s *ServerModel) AddWarehouseTransferExtraCost(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	createdBy, _ := userID.(int64)
 
-	transfer, err := s.Store.Repo().AddWarehouseTransferExtraCost(
-		c.Request.Context(),
-		id,
-		request.AmountUSD,
-		request.Comment,
-		createdBy,
-	)
+	var transfer models.WarehouseTransfer
+	if fura {
+		transfer, err = s.Store.Repo().AddWarehouseTransferFuraCost(
+			c.Request.Context(), id, request.AmountUSD, request.AmountCNY, request.Comment, createdBy,
+		)
+	} else {
+		transfer, err = s.Store.Repo().AddWarehouseTransferExtraCost(
+			c.Request.Context(),
+			id,
+			request.AmountUSD,
+			request.AmountCNY,
+			request.Comment,
+			createdBy,
+		)
+	}
 	if err != nil {
 		switch err {
 		case sql.ErrNoRows:

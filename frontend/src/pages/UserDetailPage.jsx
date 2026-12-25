@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import {
@@ -13,6 +13,7 @@ import { roleOptions } from '../utils/labels'
 import { formatDateTime, getRequestErrorState } from '../utils/formatters'
 import { groupPermissions } from '../utils/permissionGroups'
 import ConfirmDialog from '../components/ConfirmDialog'
+import { Badge, Banner, Button, Card, DescList, EmptyState, Field, Page, PageHeader, Skeleton, Split } from '../ui'
 
 function UserDetailPage() {
   const { id } = useParams()
@@ -147,174 +148,142 @@ function UserDetailPage() {
     }
   }
 
+  const back = { to: '/admin/users', label: 'Foydalanuvchilar' }
+  const enabledCount = permissions.filter((item) => item.is_flag).length
+
+  const userPanel = user && (
+    <>
+      <Card title="Ma'lumotlar" icon="👤">
+        <DescList
+          items={[
+            { label: 'ID', value: user.id },
+            { label: 'Login', value: user.username },
+            { label: 'Yaratilgan', value: formatDateTime(user.created_at) },
+          ]}
+        />
+        <Field label="Rol">
+          <select className="ui-select" value={user.role} onChange={handleRoleChange} disabled={savingRole}>
+            {roleOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </Card>
+
+      <Card title="Parolni yangilash" icon="🔑">
+        <form className="ui-stack" onSubmit={handlePasswordSubmit}>
+          <Field label="Yangi parol" hint="Kamida 8 belgi">
+            <input
+              className="ui-input"
+              name="password"
+              type="password"
+              value={passwordForm.password}
+              onChange={handlePasswordChange}
+              minLength={8}
+              autoComplete="new-password"
+              required
+            />
+          </Field>
+          <Field label="Parolni tasdiqlash">
+            <input
+              className="ui-input"
+              name="confirm"
+              type="password"
+              value={passwordForm.confirm}
+              onChange={handlePasswordChange}
+              minLength={8}
+              autoComplete="new-password"
+              required
+            />
+          </Field>
+          <Button type="submit" variant="primary" block disabled={savingPassword}>
+            {savingPassword ? 'Saqlanmoqda...' : 'Parolni yangilash'}
+          </Button>
+        </form>
+      </Card>
+
+      <Button variant="danger" block onClick={() => setDeleteDialogOpen(true)} disabled={deleting}>
+        Foydalanuvchini o&apos;chirish
+      </Button>
+    </>
+  )
+
   return (
-    <section className="content-card content-card--fill user-detail-page">
-      <div className="content-card__header user-detail-page__header">
-        <Link to="/admin/users" className="back-link">
-          ← Foydalanuvchilar ro&apos;yxatiga qaytish
-        </Link>
-        <h1>Foydalanuvchi ma&apos;lumotlari</h1>
-        {user && (
-          <p className="user-detail-page__subtitle">{user.username}</p>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        back={back}
+        title={user ? user.username : 'Foydalanuvchi'}
+        badges={user && <Badge tone={user.role === 'admin' ? 'danger' : 'info'}>{roleOptions.find((o) => o.value === user.role)?.label || user.role}</Badge>}
+        subtitle={isAdmin && user ? `Ruxsatlar: ${enabledCount} / ${permissions.length}` : undefined}
+      />
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && (loadState === 'not-found' || (!loadState && !user)) && (
-        <p className="content-message">Foydalanuvchi topilmadi</p>
-      )}
+      {loading && <Skeleton rows={5} />}
+      {!loading && (loadState === 'not-found' || (!loadState && !user)) && <EmptyState>Foydalanuvchi topilmadi</EmptyState>}
       {!loading && loadState === 'error' && (
-        <p className="content-error" role="alert">
+        <Banner tone="danger" role="alert">
           Foydalanuvchi ma&apos;lumotlarini yuklab bo&apos;lmadi
-        </p>
+        </Banner>
       )}
 
-      {!loading && user && (
-        <div className={`user-detail-page__body ${isAdmin ? '' : 'user-detail-page__body--single'}`}>
-          <aside className="user-detail-page__sidebar">
-            <div className="info-grid info-grid--stacked">
-              <article className="info-item">
-                <span className="info-item__label">ID</span>
-                <span className="info-item__value">{user.id}</span>
-              </article>
-              <article className="info-item">
-                <span className="info-item__label">Foydalanuvchi nomi</span>
-                <span className="info-item__value">{user.username}</span>
-              </article>
-              <article className="info-item">
-                <span className="info-item__label">ROLE</span>
-                <select
-                  className="role-select"
-                  value={user.role}
-                  onChange={handleRoleChange}
-                  disabled={savingRole}
-                >
-                  {roleOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </article>
-              <article className="info-item">
-                <span className="info-item__label">Yaratilgan sana</span>
-                <span className="info-item__value">
-                  {formatDateTime(user.created_at)}
-                </span>
-              </article>
-            </div>
+      {!loading && user && !isAdmin && <div className="ui-narrow ui-stack">{userPanel}</div>}
 
-            <form className="password-section password-section--panel" onSubmit={handlePasswordSubmit}>
-              <h2>Parolni yangilash</h2>
-              <p>Foydalanuvchi uchun yangi parol o&apos;rnating (kamida 8 belgi)</p>
-
-              <div className="create-user-form__grid create-user-form__grid--stacked">
-                <label>
-                  Yangi parol
-                  <input
-                    name="password"
-                    type="password"
-                    value={passwordForm.password}
-                    onChange={handlePasswordChange}
-                    placeholder="Kamida 8 belgi"
-                    minLength={8}
-                    autoComplete="new-password"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Parolni tasdiqlash
-                  <input
-                    name="confirm"
-                    type="password"
-                    value={passwordForm.confirm}
-                    onChange={handlePasswordChange}
-                    placeholder="Parolni qayta kiriting"
-                    minLength={8}
-                    autoComplete="new-password"
-                    required
-                  />
-                </label>
-              </div>
-
-              <button type="submit" className="primary-button" disabled={savingPassword}>
-                {savingPassword ? 'Saqlanmoqda...' : 'Parolni yangilash'}
-              </button>
-            </form>
-
-            <div className="detail-actions detail-actions--start">
-              <button
-                type="button"
-                className="danger-button"
-                onClick={() => setDeleteDialogOpen(true)}
-                disabled={deleting}
-              >
-                Foydalanuvchini o&apos;chirish
-              </button>
-            </div>
-          </aside>
-
-          {isAdmin && (
-            <div className="user-detail-page__permissions">
-              <div className="permissions-section permissions-section--fill">
-                <h2>Route ruxsatlari</h2>
-                <p>Bloklar bo&apos;yicha ruxsatlarni checkbox orqali boshqaring</p>
-
-                <div className="permission-groups">
-                  {permissionGroups.map((group) => {
-                    const allEnabled = group.permissions.every((item) => item.is_flag)
-                    const someEnabled = group.permissions.some((item) => item.is_flag)
-                    return (
-                      <section key={group.key} className="permission-group">
-                        <header className="permission-group__header">
-                          <label className="permission-group__title">
+      {!loading && user && isAdmin && (
+        <Split aside={userPanel}>
+          <Card title="Route ruxsatlari" icon="🛡" count={`${enabledCount}/${permissions.length}`}>
+            <p className="ui-muted ui-text-sm">Bloklar bo&apos;yicha ruxsatlarni belgilang — o&apos;zgarish darhol saqlanadi.</p>
+            <div className="ui-perm-grid">
+              {permissionGroups.map((group) => {
+                const allEnabled = group.permissions.every((item) => item.is_flag)
+                const someEnabled = group.permissions.some((item) => item.is_flag)
+                return (
+                  <section key={group.key} className="ui-perm">
+                    <header className="ui-perm__head">
+                      <label className="ui-perm__title">
+                        <input
+                          type="checkbox"
+                          className="ui-check"
+                          checked={allEnabled}
+                          ref={(el) => {
+                            if (el) el.indeterminate = !allEnabled && someEnabled
+                          }}
+                          disabled={updatingRouteId !== null}
+                          onChange={() => handleGroupToggle(group.permissions, !allEnabled)}
+                        />
+                        <span>{group.title}</span>
+                      </label>
+                      <span className="ui-count">
+                        {group.permissions.filter((item) => item.is_flag).length}/{group.permissions.length}
+                      </span>
+                    </header>
+                    <ul className="ui-perm__list">
+                      {group.permissions.map((permission) => (
+                        <li key={permission.id}>
+                          <label className="ui-perm__item" title={permission.route}>
                             <input
                               type="checkbox"
-                              checked={allEnabled}
-                              ref={(el) => {
-                                if (el) el.indeterminate = !allEnabled && someEnabled
-                              }}
-                              disabled={updatingRouteId !== null}
-                              onChange={() => handleGroupToggle(group.permissions, !allEnabled)}
+                              className="ui-check"
+                              checked={Boolean(permission.is_flag)}
+                              disabled={updatingRouteId === permission.id}
+                              onChange={() => handlePermissionToggle(permission.id, !permission.is_flag)}
                             />
-                            <span>{group.title}</span>
+                            <span className="ui-cell">
+                              <span>{permission.comment || permission.route}</span>
+                              <small>
+                                <code>{permission.route}</code>
+                              </small>
+                            </span>
                           </label>
-                          <span className="permission-group__count">
-                            {group.permissions.filter((item) => item.is_flag).length}/
-                            {group.permissions.length}
-                          </span>
-                        </header>
-                        <ul className="permission-group__list">
-                          {group.permissions.map((permission) => (
-                            <li key={permission.id} className="permission-group__item">
-                              <label>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(permission.is_flag)}
-                                  disabled={updatingRouteId === permission.id}
-                                  onChange={() =>
-                                    handlePermissionToggle(permission.id, !permission.is_flag)
-                                  }
-                                />
-                                <span className="permission-group__label">
-                                  <span className="permission-group__comment">
-                                    {permission.comment || permission.route}
-                                  </span>
-                                  <code className="permission-group__route">{permission.route}</code>
-                                </span>
-                              </label>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    )
-                  })}
-                </div>
-              </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )
+              })}
             </div>
-          )}
-        </div>
+          </Card>
+        </Split>
       )}
 
       <ConfirmDialog
@@ -323,7 +292,7 @@ function UserDetailPage() {
         description={
           user
             ? `"${user.username}" foydalanuvchisini o'chirmoqchimisiz? U tizimdan berkitiladi va qayta kira olmaydi.`
-            : 'Foydalanuvchini o\'chirmoqchimisiz? U tizimdan berkitiladi.'
+            : "Foydalanuvchini o'chirmoqchimisiz? U tizimdan berkitiladi."
         }
         confirmLabel="O'chirish"
         cancelLabel="Bekor qilish"
@@ -331,12 +300,10 @@ function UserDetailPage() {
         danger
         onConfirm={handleDelete}
         onCancel={() => {
-          if (!deleting) {
-            setDeleteDialogOpen(false)
-          }
+          if (!deleting) setDeleteDialogOpen(false)
         }}
       />
-    </section>
+    </Page>
   )
 }
 

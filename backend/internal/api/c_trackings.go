@@ -16,7 +16,7 @@ import (
 	"logistics-backend/internal/store"
 )
 
-var trackingFileTypes = []string{"car_photos", "extra_docs"}
+var trackingFileTypes = []string{"car_photos", "extra_docs", "tender_docs", "photo", "ci_pl", "export_declaration", "cmp", "customs_additional"}
 
 func isAllowedTrackingFileType(value string) bool {
 	for _, item := range trackingFileTypes {
@@ -104,6 +104,12 @@ func (s *ServerModel) TrackingDetail(c *gin.Context) {
 		extraCostEntries = nil
 	}
 
+	editLocked, err := s.Store.Repo().TrackingEditLocked(c.Request.Context(), id)
+	if err != nil {
+		s.abortDB(c, err)
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"tracking":           tracking,
 		"cargo_items":        cargoItems,
@@ -111,7 +117,83 @@ func (s *ServerModel) TrackingDetail(c *gin.Context) {
 		"extra_cost_entries": extraCostEntries,
 		"files":              listTrackingFilesByType(id),
 		"can_view_money":     canView,
+		"can_edit":           s.userHasRoute(c, "/api/trackings"),
+		"edit_locked":        editLocked,
 	})
+}
+
+// UpdateTracking: tracking'ni to'liq tahrirlash. Ruxsat — tracking yaratish ruxsati
+// ("/api/trackings") bilan bir xil. Yuklar omborga qabul qilingandan keyin taqiqlanadi.
+func (s *ServerModel) UpdateTracking(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	if !s.userHasRoute(c, "/api/trackings") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "/api/trackings: no permission", "route": "/api/trackings"})
+		return
+	}
+
+	var request models.CreateTrackingRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+	truck, ok := s.requireTruck(c, request.TruckID)
+	if !ok {
+		return
+	}
+	request.CarNumber = truck.PlateNumber
+	request.DriverName = truck.DriverName
+	request.DriverPhone = truck.DriverPhone
+	request.LoadingDate = strings.TrimSpace(request.LoadingDate)
+	request.ExpectedArrivalDate = strings.TrimSpace(request.ExpectedArrivalDate)
+	if request.CarNumber == "" || request.LoadingDate == "" || request.ExpectedArrivalDate == "" ||
+		len(request.CargoItems) == 0 || request.WarehouseID <= 0 || request.AgentID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
+		return
+	}
+
+	userID, _ := c.Get("user_id")
+	updatedBy, _ := userID.(int64)
+
+	tracking, err := s.Store.Repo().UpdateTracking(
+		c.Request.Context(), id, request, !s.canViewTrackingAmounts(c), updatedBy,
+	)
+	if err != nil {
+		switch err {
+		case sql.ErrNoRows:
+			c.JSON(http.StatusNotFound, gin.H{"error": "tracking, warehouse or agent not found"})
+		case store.ErrTrackingEditLocked:
+			c.JSON(http.StatusConflict, gin.H{"error": "Tracking yuklari omborga qabul qilingan — o'zgartirib bo'lmaydi"})
+		case store.ErrTrackingMoneyLocked:
+			c.JSON(http.StatusConflict, gin.H{"error": "Tracking bo'yicha to'lov qilingan — summa, agent va yuklarni o'zgartirib bo'lmaydi"})
+		case store.ErrCargoItemNotFound:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "cargo item not found"})
+		case store.ErrInvalidCargoSelection:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cargo selection"})
+		case store.ErrNoShippedCargo:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "no shipped cargo"})
+		case store.ErrGpsDeviceNotFound:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "gps device not found"})
+		case store.ErrInvalidArrivalDate:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expected arrival date"})
+		case store.ErrWeightCapacityExceeded:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "weight capacity exceeded"})
+		case store.ErrInvalidMoneyInput:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid amount"})
+		default:
+			if strings.Contains(err.Error(), "invalid loading date") {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid loading date"})
+				return
+			}
+			s.abortDB(c, err)
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"tracking": tracking})
 }
 
 func (s *ServerModel) CreateTracking(c *gin.Context) {
@@ -121,7 +203,13 @@ func (s *ServerModel) CreateTracking(c *gin.Context) {
 		return
 	}
 
-	request.CarNumber = strings.TrimSpace(request.CarNumber)
+	truck, ok := s.requireTruck(c, request.TruckID)
+	if !ok {
+		return
+	}
+	request.CarNumber = truck.PlateNumber
+	request.DriverName = truck.DriverName
+	request.DriverPhone = truck.DriverPhone
 	request.LoadingDate = strings.TrimSpace(request.LoadingDate)
 	request.ExpectedArrivalDate = strings.TrimSpace(request.ExpectedArrivalDate)
 	if request.CarNumber == "" || request.LoadingDate == "" || request.ExpectedArrivalDate == "" ||
@@ -154,6 +242,8 @@ func (s *ServerModel) CreateTracking(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cargo selection"})
 		case store.ErrNoShippedCargo:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "no shipped cargo"})
+		case store.ErrGpsDeviceNotFound:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "gps device not found"})
 		case store.ErrInvalidArrivalDate:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expected arrival date"})
 		case store.ErrWeightCapacityExceeded:
@@ -222,9 +312,9 @@ func (s *ServerModel) UploadTrackingFiles(c *gin.Context) {
 	saved := make([]string, 0, len(files))
 	timestamp := time.Now().Unix()
 	for index, header := range files {
-		contentType := header.Header.Get("Content-Type")
-		ext := strings.ToLower(filepath.Ext(header.Filename))
-		if fileType == "car_photos" {
+		if fileType == "photo" {
+			contentType := header.Header.Get("Content-Type")
+			ext := strings.ToLower(filepath.Ext(header.Filename))
 			isImage := strings.HasPrefix(contentType, "image/")
 			if !isImage && ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && ext != ".gif" && ext != ".bmp" {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "only image allowed"})

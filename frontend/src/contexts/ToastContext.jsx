@@ -42,9 +42,9 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toast-container" aria-live="polite">
+      <div className="ui-toasts" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className={`toast toast--${toast.type}`}>
+          <div key={toast.id} className={`ui-toast ui-toast--${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'}>
             {toast.message}
           </div>
         ))}

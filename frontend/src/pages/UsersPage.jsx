@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createUser, fetchUsers } from '../services/api'
+import { createUser, fetchUsers, wipeData } from '../services/api'
+import ConfirmDialog from '../components/ConfirmDialog'
+import { useToast } from '../contexts/ToastContext'
 import { roleLabels, roleOptions } from '../utils/labels'
+import InlineCreateCard from '../components/InlineCreateCard'
+import { formatDateTime } from '../utils/formatters'
+import { Badge, Button, Card, Count, EmptyState, Field, Page, PageHeader, Skeleton } from '../ui'
 
 function UsersPage() {
   const navigate = useNavigate()
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
+  const [wipeOpen, setWipeOpen] = useState(false)
+  const [wiping, setWiping] = useState(false)
+  const { showSuccess } = useToast()
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({
     username: '',
@@ -63,111 +71,136 @@ function UsersPage() {
     }
   }
 
+  const open = (id) => navigate(`/admin/users/${id}`)
+
+  const handleWipe = async () => {
+    setWiping(true)
+    try {
+      await wipeData()
+      setWipeOpen(false)
+      showSuccess?.("Barcha ma'lumotlar tozalandi")
+    } catch {
+      // toast interceptor shows backend error
+    } finally {
+      setWiping(false)
+    }
+  }
+
   return (
-    <section className="content-card content-card--fill users-page">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>Foydalanuvchilar</h1>
-          <p>Barcha tizim foydalanuvchilari ro&apos;yxati</p>
-        </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => setShowForm((open) => !open)}
-        >
-          {showForm ? 'Bekor qilish' : 'Yangi foydalanuvchi'}
-        </button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Foydalanuvchilar"
+        badges={<Count>{users.length}</Count>}
+        subtitle="Tizim foydalanuvchilari — qatorni bosib ruxsatlarni boshqaring"
+        actions={
+          <>
+            <Button variant="danger" onClick={() => setWipeOpen(true)}>
+              Tozalash
+            </Button>
+            <Button variant={showForm ? 'ghost' : 'primary'} onClick={() => setShowForm((value) => !value)}>
+              {showForm ? 'Bekor qilish' : '＋ Yangi foydalanuvchi'}
+            </Button>
+          </>
+        }
+      />
 
       {showForm && (
-        <form className="create-user-form" onSubmit={handleCreate}>
-          <h2>Yangi foydalanuvchi</h2>
-          <div className="create-user-form__grid">
-            <label>
-              Foydalanuvchi nomi
-              <input
-                name="username"
-                value={form.username}
-                onChange={handleFormChange}
-                placeholder="login"
-                required
-              />
-            </label>
-            <label>
-              Parol
-              <input
-                name="password"
-                type="password"
-                value={form.password}
-                onChange={handleFormChange}
-                placeholder="parol"
-                required
-              />
-            </label>
-            <label>
-              ROLE
-              <select name="role" value={form.role} onChange={handleFormChange}>
-                {roleOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? 'Yaratilmoqda...' : 'Yaratish'}
-          </button>
-        </form>
-      )}
-
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-
-      {!loading && users.length === 0 && (
-        <p className="content-message">Foydalanuvchilar topilmadi</p>
-      )}
-
-      {!loading && users.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table data-table--users">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Foydalanuvchi</th>
-                <th>ROLE</th>
-                <th>Yaratilgan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((user) => (
-                <tr
-                  key={user.id}
-                  className="data-table__row--clickable"
-                  onClick={() => navigate(`/admin/users/${user.id}`)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      navigate(`/admin/users/${user.id}`)
-                    }
-                  }}
-                  tabIndex={0}
-                  role="link"
-                >
-                  <td className="data-table__id">{user.id}</td>
-                  <td className="data-table__username">{user.username}</td>
-                  <td>
-                    <span className="role-badge">{roleLabels[user.role] || user.role}</span>
-                  </td>
-                  <td className="data-table__date">
-                    {new Date(user.created_at).toLocaleString('uz-UZ')}
-                  </td>
-                </tr>
+        <InlineCreateCard title="Yangi foydalanuvchi" onSubmit={handleCreate} creating={creating}>
+          <Field label="Login" required>
+            <input
+              className="ui-input"
+              name="username"
+              value={form.username}
+              onChange={handleFormChange}
+              placeholder="login"
+              autoComplete="off"
+              required
+              autoFocus
+            />
+          </Field>
+          <Field label="Parol" required>
+            <input
+              className="ui-input"
+              name="password"
+              type="password"
+              value={form.password}
+              onChange={handleFormChange}
+              placeholder="kamida 8 belgi"
+              autoComplete="new-password"
+              required
+            />
+          </Field>
+          <Field label="Rol">
+            <select className="ui-select" name="role" value={form.role} onChange={handleFormChange}>
+              {roleOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </select>
+          </Field>
+        </InlineCreateCard>
       )}
-    </section>
+
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && users.length === 0 && <EmptyState>Foydalanuvchilar topilmadi</EmptyState>}
+        {!loading && users.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table ui-table--clickable">
+              <thead>
+                <tr>
+                  <th className="ui-col-check">ID</th>
+                  <th>Foydalanuvchi</th>
+                  <th>Rol</th>
+                  <th>Yaratilgan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr
+                    key={user.id}
+                    onClick={() => open(user.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        open(user.id)
+                      }
+                    }}
+                    tabIndex={0}
+                    role="link"
+                  >
+                    <td className="ui-muted">{user.id}</td>
+                    <td>
+                      <div className="ui-row">
+                        <span className="ui-nav__avatar" aria-hidden="true">
+                          {user.username.slice(0, 1)}
+                        </span>
+                        <strong>{user.username}</strong>
+                      </div>
+                    </td>
+                    <td>
+                      <Badge tone={user.role === 'admin' ? 'danger' : 'info'}>{roleLabels[user.role] || user.role}</Badge>
+                    </td>
+                    <td className="ui-muted">{formatDateTime(user.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      <ConfirmDialog
+        open={wipeOpen}
+        title="Barcha ma'lumotlarni tozalash"
+        description="Barcha zayavkalar, trackinglar, ombor qoldiqlari, tranzaksiyalar, mijoz va agent balanslari, qarzlar va yuklangan hujjatlar o'chiriladi. Foydalanuvchilar, agent/mijoz/ombor/fura ro'yxatlari qoladi. Bu amalni qaytarib bo'lmaydi."
+        confirmLabel="Tozalash"
+        loading={wiping}
+        danger
+        onConfirm={handleWipe}
+        onCancel={() => !wiping && setWipeOpen(false)}
+      />
+    </Page>
   )
 }
 

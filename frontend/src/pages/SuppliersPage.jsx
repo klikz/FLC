@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createSupplier, deleteSupplier, fetchSuppliers } from '../services/api'
+import InlineCreateCard from '../components/InlineCreateCard'
+import { formatDateTime } from '../utils/formatters'
+import { Button, Card, Count, EmptyState, Field, Page, PageHeader, SearchInput, Skeleton } from '../ui'
 
 function SuppliersPage() {
   const [items, setItems] = useState([])
@@ -8,6 +11,7 @@ function SuppliersPage() {
   const [showForm, setShowForm] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     let active = true
@@ -63,81 +67,76 @@ function SuppliersPage() {
     }
   }
 
+  const filtered = items.filter((item) => !search.trim() || item.name.toLowerCase().includes(search.trim().toLowerCase()))
+
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>Yetkazib beruvchi</h1>
-          <p>Yetkazib beruvchilar ro&apos;yxati</p>
-        </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => setShowForm((open) => !open)}
-        >
-          {showForm ? 'Bekor qilish' : 'Yangi yetkazib beruvchi'}
-        </button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Yetkazib beruvchilar"
+        badges={<Count>{items.length}</Count>}
+        subtitle="Yetkazib beruvchilar ro'yxati"
+        actions={
+          <>
+            <SearchInput placeholder="Qidirish..." value={search} onChange={(event) => setSearch(event.target.value)} data-no-expand />
+            <Button variant={showForm ? 'ghost' : 'primary'} onClick={() => setShowForm((open) => !open)}>
+              {showForm ? 'Bekor qilish' : '＋ Yangi yetkazib beruvchi'}
+            </Button>
+          </>
+        }
+      />
 
       {showForm && (
-        <form className="create-user-form" onSubmit={handleCreate}>
-          <h2>Yangi yetkazib beruvchi</h2>
-          <div className="create-user-form__grid create-user-form__grid--stacked">
-            <label>
-              Nomi
-              <input
-                name="name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Masalan: ABC Logistics"
-                required
-              />
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? 'Yaratilmoqda...' : 'Yaratish'}
-          </button>
-        </form>
+        <InlineCreateCard title="Yangi yetkazib beruvchi" onSubmit={handleCreate} creating={creating}>
+          <Field label="Nomi" required>
+            <input
+              className="ui-input"
+              name="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Masalan: ABC Logistics"
+              required
+              autoFocus
+            />
+          </Field>
+        </InlineCreateCard>
       )}
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && items.length === 0 && (
-        <p className="content-message">Yetkazib beruvchilar topilmadi</p>
-      )}
-      {!loading && items.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Nomi</th>
-                <th>Yaratilgan</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="data-table__id">{item.id}</td>
-                  <td>{item.name}</td>
-                  <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="danger-button danger-button--compact"
-                      disabled={deletingId === item.id}
-                      onClick={() => handleDelete(item.id)}
-                    >
-                      {deletingId === item.id ? '...' : 'O\'chirish'}
-                    </button>
-                  </td>
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && items.length === 0 && <EmptyState>Yetkazib beruvchilar topilmadi</EmptyState>}
+        {!loading && items.length > 0 && filtered.length === 0 && <EmptyState>Qidiruv bo&apos;yicha topilmadi</EmptyState>}
+        {!loading && filtered.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th className="ui-col-check">ID</th>
+                  <th>Nomi</th>
+                  <th>Yaratilgan</th>
+                  <th className="ui-col-actions" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {filtered.map((item) => (
+                  <tr key={item.id}>
+                    <td className="ui-muted">{item.id}</td>
+                    <td>
+                      <strong>{item.name}</strong>
+                    </td>
+                    <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                    <td className="ui-col-actions">
+                      <Button variant="danger" size="sm" disabled={deletingId === item.id} onClick={() => handleDelete(item.id)}>
+                        {deletingId === item.id ? '...' : "O'chirish"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Page>
   )
 }
 

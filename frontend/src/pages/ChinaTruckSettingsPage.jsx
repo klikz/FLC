@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { fetchChinaTruckSettings, updateChinaTruckSettings } from '../services/api'
+import { Button, Card, Field, Fields, Page, PageHeader, Skeleton } from '../ui'
 
 function ChinaTruckSettingsPage() {
   const [loading, setLoading] = useState(true)
@@ -63,23 +64,17 @@ function ChinaTruckSettingsPage() {
   }
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <div>
-          <h1>Xitoy Yuk Mashinasi</h1>
-          <p>Default max og&apos;irlik va hajm</p>
-        </div>
-      </div>
-
+    <Page>
+      <PageHeader title="Xitoy yuk mashinasi" subtitle="Tracking yaratishda ishlatiladigan default sig'im" />
       {loading ? (
-        <p className="content-message">Yuklanmoqda...</p>
+        <Skeleton rows={2} />
       ) : (
-        <form className="zayavka-form" onSubmit={handleSubmit}>
-          <div className="zayavka-form__section">
-            <div className="zayavka-form__main-grid">
-              <label>
-                Max og&apos;irlik (kg)
+        <Card title="Default sig'im" icon="🚛">
+          <form onSubmit={handleSubmit} className="ui-stack">
+            <Fields>
+              <Field label="Max og'irlik (kg)" required>
                 <input
+                  className="ui-input ui-input--num"
                   name="max_weight_kg"
                   type="number"
                   min="1"
@@ -88,10 +83,10 @@ function ChinaTruckSettingsPage() {
                   onChange={handleChange}
                   required
                 />
-              </label>
-              <label>
-                Max hajm (m³)
+              </Field>
+              <Field label="Max hajm (m³)" required>
                 <input
+                  className="ui-input ui-input--num"
                   name="max_volume_m3"
                   type="number"
                   min="0.01"
@@ -100,20 +95,25 @@ function ChinaTruckSettingsPage() {
                   onChange={handleChange}
                   required
                 />
-              </label>
-            </div>
-            <p className="zayavka-form__hint">
-              Masalan: 25000 kg (25 t), 120 m³. Tracking yaratishda og&apos;irlik limtidan oshirish
-              mumkin emas; hajm esa default dan yuqori bo&apos;lishi mumkin. USD kursini{' '}
-              <Link to="/tools/usd-kurs">Tools → USD kursi</Link> sahifasidan o&apos;zgartiring.
+              </Field>
+              <div className="ui-field ui-field--actions">
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? 'Saqlanmoqda...' : 'Saqlash'}
+                </Button>
+              </div>
+            </Fields>
+            <p className="ui-muted ui-text-sm">
+            Masalan: 25000 kg (25 t), 120 m³. Tracking yaratishda og&apos;irlik limitidan oshirib bo&apos;lmaydi, hajm esa
+            default dan yuqori bo&apos;lishi mumkin. USD kursi —{' '}
+            <Link to="/tools/usd-kurs" className="ui-link">
+              Tools → USD kursi
+            </Link>
+            .
             </p>
-            <button type="submit" className="primary-button" disabled={saving}>
-              {saving ? 'Saqlanmoqda...' : 'Saqlash'}
-            </button>
-          </div>
-        </form>
+          </form>
+        </Card>
       )}
-    </section>
+    </Page>
   )
 }
 

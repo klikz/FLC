@@ -2,6 +2,22 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { createReceiver, deleteReceiver, fetchCashReceiverUnpaid, fetchReceivers } from '../services/api'
 import { formatMoneyWithCny } from '../utils/agentReport'
+import { hasMoney, receiverFinalStatus } from '../utils/moliya'
+import InlineCreateCard from '../components/InlineCreateCard'
+import { formatDateTime } from '../utils/formatters'
+import { Badge, Button, Card, Count, EmptyState, Field, Page, PageHeader, SearchInput, Skeleton } from '../ui'
+
+function FinalStatusCell({ usd, cny }) {
+  const status = receiverFinalStatus(usd, cny)
+  if (status.tone === 'neutral') return <Badge>{status.label}</Badge>
+  const amount = status.tone === 'neg' ? status.due : status.extra
+  return (
+    <Badge tone={status.tone === 'neg' ? 'danger' : 'success'}>
+      {status.tone === 'neg' ? "To'lashi kerak " : 'Ortiqcha '}
+      {formatMoneyWithCny(amount.usd, amount.cny)}
+    </Badge>
+  )
+}
 
 function ReceiversPage() {
   const [items, setItems] = useState([])
@@ -11,6 +27,7 @@ function ReceiversPage() {
   const [showForm, setShowForm] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
   const [name, setName] = useState('')
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     let active = true
@@ -75,98 +92,95 @@ function ReceiversPage() {
     }
   }
 
+  const filtered = items.filter((item) => !search.trim() || item.name.toLowerCase().includes(search.trim().toLowerCase()))
+
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>Qabul qiluvchi</h1>
-          <p>Qabul qiluvchilar ro&apos;yxati</p>
-        </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => setShowForm((open) => !open)}
-        >
-          {showForm ? 'Bekor qilish' : 'Yangi qabul qiluvchi'}
-        </button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Qabul qiluvchilar (mijozlar)"
+        badges={<Count>{items.length}</Count>}
+        subtitle="Mijozlar va ularning hisob holati — nomni bosib moliya kirimiga o'ting"
+        actions={
+          <>
+            <SearchInput placeholder="Qidirish..." value={search} onChange={(event) => setSearch(event.target.value)} data-no-expand />
+            <Button variant={showForm ? 'ghost' : 'primary'} onClick={() => setShowForm((open) => !open)}>
+              {showForm ? 'Bekor qilish' : '＋ Yangi qabul qiluvchi'}
+            </Button>
+          </>
+        }
+      />
 
       {showForm && (
-        <form className="create-user-form" onSubmit={handleCreate}>
-          <h2>Yangi qabul qiluvchi</h2>
-          <div className="create-user-form__grid create-user-form__grid--stacked">
-            <label>
-              Nomi
-              <input
-                name="name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Masalan: XYZ Trade"
-                required
-              />
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? 'Yaratilmoqda...' : 'Yaratish'}
-          </button>
-        </form>
+        <InlineCreateCard title="Yangi qabul qiluvchi" onSubmit={handleCreate} creating={creating}>
+          <Field label="Nomi" required>
+            <input
+              className="ui-input"
+              name="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Masalan: XYZ Trade"
+              required
+              autoFocus
+            />
+          </Field>
+        </InlineCreateCard>
       )}
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && items.length === 0 && (
-        <p className="content-message">Qabul qiluvchilar topilmadi</p>
-      )}
-      {!loading && items.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Nomi</th>
-                <th>Balans</th>
-                <th>Oldindan</th>
-                <th>Qarz</th>
-                <th>Yaratilgan</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const money = parties[item.id]
-                return (
-                <tr key={item.id}>
-                  <td className="data-table__id">{item.id}</td>
-                  <td>
-                    <Link to={`/moliya/kirim?receiver_id=${item.id}`} className="table-action-link">
-                      {item.name}
-                    </Link>
-                  </td>
-                  <td className={money?.balance_usd < 0 ? 'moliya-unpaid__remaining--neg' : undefined}>
-                    {formatMoneyWithCny(money?.balance_usd || 0, money?.balance_cny || 0)}
-                  </td>
-                  <td>{formatMoneyWithCny(money?.advance_usd || 0, money?.advance_cny || 0)}</td>
-                  <td className={money?.debt_usd > 0 ? 'moliya-unpaid__remaining--neg' : undefined}>
-                    {formatMoneyWithCny(money?.debt_usd || 0, money?.debt_cny || 0)}
-                  </td>
-                  <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="danger-button danger-button--compact"
-                      disabled={deletingId === item.id}
-                      onClick={() => handleDelete(item.id)}
-                    >
-                      {deletingId === item.id ? '...' : 'O\'chirish'}
-                    </button>
-                  </td>
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && items.length === 0 && <EmptyState>Qabul qiluvchilar topilmadi</EmptyState>}
+        {!loading && items.length > 0 && filtered.length === 0 && <EmptyState>Qidiruv bo&apos;yicha topilmadi</EmptyState>}
+        {!loading && filtered.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th className="ui-col-check">ID</th>
+                  <th>Nomi</th>
+                  <th className="ui-num">Oldindan to&apos;lov</th>
+                  <th className="ui-num">Qarz</th>
+                  <th className="ui-num">To&apos;lanmagan</th>
+                  <th>Yakuniy holat</th>
+                  <th>Yaratilgan</th>
+                  <th className="ui-col-actions" />
                 </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {filtered.map((item) => {
+                  const money = parties[item.id]
+                  return (
+                    <tr key={item.id}>
+                      <td className="ui-muted">{item.id}</td>
+                      <td>
+                        <Link to={`/moliya/kirim?receiver_id=${item.id}`} className="ui-link ui-link--plain">
+                          <strong>{item.name}</strong>
+                        </Link>
+                      </td>
+                      <td className={`ui-num${hasMoney({ usd: money?.advance_usd, cny: money?.advance_cny }) ? ' ui-amount--in' : ''}`}>
+                        {formatMoneyWithCny(money?.advance_usd || 0, money?.advance_cny || 0)}
+                      </td>
+                      <td className={`ui-num${hasMoney({ usd: money?.debt_usd, cny: money?.debt_cny }) ? ' ui-amount--out' : ''}`}>
+                        {formatMoneyWithCny(money?.debt_usd || 0, money?.debt_cny || 0)}
+                      </td>
+                      <td className="ui-num">{formatMoneyWithCny(money?.unpaid_usd || 0, money?.unpaid_cny || 0)}</td>
+                      <td>
+                        <FinalStatusCell usd={money?.final_usd} cny={money?.final_cny} />
+                      </td>
+                      <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                      <td className="ui-col-actions">
+                        <Button variant="danger" size="sm" disabled={deletingId === item.id} onClick={() => handleDelete(item.id)}>
+                          {deletingId === item.id ? '...' : "O'chirish"}
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Page>
   )
 }
 

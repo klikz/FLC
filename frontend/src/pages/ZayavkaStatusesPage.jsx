@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchZayavkaStatuses } from '../services/api'
+import { Card, Count, EmptyState, Page, PageHeader, Skeleton, StatusPill } from '../ui'
 
 function ZayavkaStatusesPage() {
   const [items, setItems] = useState([])
@@ -7,73 +8,51 @@ function ZayavkaStatusesPage() {
 
   useEffect(() => {
     let active = true
-    async function init() {
-      try {
-        const data = await fetchZayavkaStatuses()
-        if (active) {
-          setItems(data)
-        }
-      } catch {
-        if (active) {
-          setItems([])
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
-    }
-    init()
+    fetchZayavkaStatuses()
+      .then((data) => active && setItems(data))
+      .catch(() => active && setItems([]))
+      .finally(() => active && setLoading(false))
     return () => {
       active = false
     }
   }, [])
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <h1>Zayavka statuslari</h1>
-        <p>Tizimdagi zayavka statuslari ro&apos;yxati</p>
-      </div>
-
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && items.length === 0 && (
-        <p className="content-message">Statuslar topilmadi</p>
-      )}
-      {!loading && items.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Nomi</th>
-                <th>Rang</th>
-                <th>Load rule</th>
-                <th>Tartib</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.code}>
-                  <td className="data-table__id">{item.code}</td>
-                  <td>{item.name}</td>
-                  <td>
-                    <span
-                      className="status-badge"
-                      style={{ backgroundColor: item.color, color: '#111' }}
-                    >
-                      {item.color}
-                    </span>
-                  </td>
-                  <td>{item.load_rule || '-'}</td>
-                  <td>{item.sort_order}</td>
+    <Page>
+      <PageHeader title="Zayavka statuslari" badges={<Count>{items.length}</Count>} subtitle="Tizimdagi zayavka statuslari" />
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && items.length === 0 && <EmptyState>Statuslar topilmadi</EmptyState>}
+        {!loading && items.length > 0 && (
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Kod</th>
+                  <th>Nomi</th>
+                  <th>Rang</th>
+                  <th>Ortish qoidasi</th>
+                  <th className="ui-num">Tartib</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.code}>
+                    <td className="ui-muted">{item.code}</td>
+                    <td>
+                      <StatusPill color={item.color}>{item.name}</StatusPill>
+                    </td>
+                    <td className="ui-muted">{item.color}</td>
+                    <td>{item.load_rule || '—'}</td>
+                    <td className="ui-num">{item.sort_order}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Page>
   )
 }
 

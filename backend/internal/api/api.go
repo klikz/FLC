@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"logistics-backend/internal/config"
+	"logistics-backend/internal/gt06"
 	"logistics-backend/internal/logger"
 	"logistics-backend/internal/store"
 	"logistics-backend/utils"
@@ -23,6 +25,7 @@ type ServerModel struct {
 	Store  *store.Store
 	Utils  *utils.Utils
 	Config *config.Config
+	GT06   *gt06.Server // nil bo'lsa TCP GPS server o'chiq
 }
 
 func StartSrv(cfg *config.Config, dbStore *store.Store) error {
@@ -33,6 +36,13 @@ func StartSrv(cfg *config.Config, dbStore *store.Store) error {
 		Store:  dbStore,
 		Utils:  utils.NewUtils(dbStore, cfg.JWT.Secret),
 		Config: cfg,
+	}
+	if port := strings.TrimSpace(cfg.GPS.TCPPort); port != "" {
+		s.GT06 = &gt06.Server{
+			Addr: ":" + port,
+			Sink: gpsTCPSink{repo: dbStore.Repo()},
+			Log:  *logger.L(),
+		}
 	}
 
 	s.Router.Use(gin.Recovery())
@@ -77,6 +87,16 @@ func StartSrv(cfg *config.Config, dbStore *store.Store) error {
 		logger.Info().Str("addr", server.Addr).Msg("server listening")
 		serverErr <- server.ListenAndServe()
 	}()
+
+	gt06Ctx, stopGT06 := context.WithCancel(context.Background())
+	defer stopGT06()
+	if s.GT06 != nil {
+		go func() {
+			if err := s.GT06.ListenAndServe(gt06Ctx); err != nil {
+				logger.Error().Err(err).Str("addr", s.GT06.Addr).Msg("gt06 gps server stopped")
+			}
+		}()
+	}
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)

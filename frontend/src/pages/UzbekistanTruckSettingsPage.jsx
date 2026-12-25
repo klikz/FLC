@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { fetchUzbekistanTruckSettings, updateUzbekistanTruckSettings } from '../services/api'
+import { Button, Card, Field, Fields, Page, PageHeader, Skeleton } from '../ui'
 
 function UzbekistanTruckSettingsPage() {
   const [loading, setLoading] = useState(true)
@@ -58,23 +59,17 @@ function UzbekistanTruckSettingsPage() {
   }
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <div>
-          <h1>Uzb Yuk Mashinasi</h1>
-          <p>Default max og&apos;irlik va hajm (ichki yuklash uchun)</p>
-        </div>
-      </div>
-
+    <Page>
+      <PageHeader title="Uzb yuk mashinasi" subtitle="Ichki omborga yuklashda ishlatiladigan default sig'im" />
       {loading ? (
-        <p className="content-message">Yuklanmoqda...</p>
+        <Skeleton rows={2} />
       ) : (
-        <form className="zayavka-form" onSubmit={handleSubmit}>
-          <div className="zayavka-form__section">
-            <div className="zayavka-form__main-grid">
-              <label>
-                Max og&apos;irlik (kg)
+        <Card title="Default sig'im" icon="🚛">
+          <form onSubmit={handleSubmit} className="ui-stack">
+            <Fields>
+              <Field label="Max og'irlik (kg)" required>
                 <input
+                  className="ui-input ui-input--num"
                   name="max_weight_kg"
                   type="number"
                   min="1"
@@ -83,10 +78,10 @@ function UzbekistanTruckSettingsPage() {
                   onChange={handleChange}
                   required
                 />
-              </label>
-              <label>
-                Max hajm (m³)
+              </Field>
+              <Field label="Max hajm (m³)" required>
                 <input
+                  className="ui-input ui-input--num"
                   name="max_volume_m3"
                   type="number"
                   min="0.01"
@@ -95,19 +90,21 @@ function UzbekistanTruckSettingsPage() {
                   onChange={handleChange}
                   required
                 />
-              </label>
-            </div>
-            <p className="zayavka-form__hint">
-              Default: 20000 kg, 80 m³. /ombor/chiqim-ichki da shu qiymatlar yuklanadi; sahifada
-              MAX ni qo&apos;lda o&apos;zgartirish mumkin.
+              </Field>
+              <div className="ui-field ui-field--actions">
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? 'Saqlanmoqda...' : 'Saqlash'}
+                </Button>
+              </div>
+            </Fields>
+            <p className="ui-muted ui-text-sm">
+            Default: 20000 kg, 80 m³. /ombor/chiqim-ichki sahifasida shu qiymatlar yuklanadi va u yerda MAX ni qo&apos;lda
+            o&apos;zgartirish mumkin.
             </p>
-            <button type="submit" className="primary-button" disabled={saving}>
-              {saving ? 'Saqlanmoqda...' : 'Saqlash'}
-            </button>
-          </div>
-        </form>
+          </form>
+        </Card>
       )}
-    </section>
+    </Page>
   )
 }
 

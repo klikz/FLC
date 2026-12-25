@@ -51,7 +51,8 @@ func (u *Utils) CheckRole() gin.HandlerFunc {
 
 		route := c.FullPath()
 		// Profil har bir autentifikatsiyalangan foydalanuvchi uchun ochiq (UI da yashirin).
-		if route == "/api/profile" {
+		// Dashboard ham ochiq: har bir bo'limni handler o'zi ruxsat bo'yicha filtrlaydi.
+		if route == "/api/profile" || route == "/api/dashboard" {
 			c.Next()
 			return
 		}

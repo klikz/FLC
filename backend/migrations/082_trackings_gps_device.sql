@@ -1,0 +1,2 @@
+ALTER TABLE trackings
+    ADD COLUMN IF NOT EXISTS gps_device TEXT NOT NULL DEFAULT '';

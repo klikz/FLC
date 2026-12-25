@@ -84,9 +84,7 @@ func isKirimCashKind(kind string) bool {
 	case models.CashKindReceiverIn,
 		models.CashKindReceiverAdvanceIn,
 		models.CashKindReceiverTrackingIn,
-		models.CashKindReceiverAdvanceApply,
-		models.CashKindWarehousePaymentOut, // mijoz sahifasidan ombor to'lovi
-		models.CashKindAgentPaymentOut:     // mijoz sahifasidan agent to'lovi
+		models.CashKindReceiverAdvanceApply:
 		return true
 	default:
 		return false
@@ -342,21 +340,63 @@ func (s *ServerModel) createCashMovementScoped(
 	createdBy, _ := userID.(int64)
 	result, err := s.Store.Repo().CreateCashMovement(c.Request.Context(), request, createdBy)
 	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrInvalidCashMovement):
-			s.abortClient(c, http.StatusBadRequest, "invalid cash movement")
-		case errors.Is(err, store.ErrInvalidFxRate):
-			s.abortClient(c, http.StatusBadRequest, "invalid usd_cny_rate")
-		default:
-			s.abortDB(c, err)
-		}
+		s.abortCashCreateError(c, err)
 		return
 	}
+	respondCashCreated(c, result)
+}
+
+func respondCashCreated(c *gin.Context, result models.CreateCashMovementResult) {
 	movement := models.CashMovement{}
 	if len(result.Movements) > 0 {
 		movement = result.Movements[0]
 	}
 	c.JSON(http.StatusCreated, gin.H{"movement": movement, "movements": result.Movements})
+}
+
+func (s *ServerModel) abortCashCreateError(c *gin.Context, err error) {
+	var exceeds *store.CashAmountExceedsError
+	switch {
+	case errors.As(err, &exceeds) && exceeds.Side == models.CashLimitSideAgentAdvance:
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+			"error":         "agent advance insufficient",
+			"code":          "agent_advance_insufficient",
+			"side":          exceeds.Side,
+			"remaining_usd": exceeds.RemainingUSD,
+			"remaining_cny": exceeds.RemainingCNY,
+		})
+	case errors.As(err, &exceeds):
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+			"error":         "amount exceeds remaining",
+			"code":          "amount_exceeds_remaining",
+			"side":          exceeds.Side,
+			"remaining_usd": exceeds.RemainingUSD,
+			"remaining_cny": exceeds.RemainingCNY,
+		})
+	case errors.Is(err, store.ErrInvalidMoneyInput):
+		s.abortClient(c, http.StatusBadRequest, "invalid amount")
+	case errors.Is(err, store.ErrInvalidCashMovement):
+		s.abortClient(c, http.StatusBadRequest, "invalid cash movement")
+	default:
+		s.abortDB(c, err)
+	}
+}
+
+// ReceiverPay: kompaniya mijoz balansidan agent yoki omborga to'laydi (agent/ombor sahifasidan).
+func (s *ServerModel) ReceiverPay(c *gin.Context) {
+	var request models.ReceiverPayRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		s.abortClient(c, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	userID, _ := c.Get("user_id")
+	createdBy, _ := userID.(int64)
+	result, err := s.Store.Repo().PayForReceiver(c.Request.Context(), request, createdBy)
+	if err != nil {
+		s.abortCashCreateError(c, err)
+		return
+	}
+	respondCashCreated(c, result)
 }
 
 func (s *ServerModel) CreateCashMovement(c *gin.Context) {
@@ -392,6 +432,8 @@ func (s *ServerModel) VoidCashMovement(c *gin.Context) {
 			s.abortClient(c, http.StatusConflict, "cash movement already voided")
 		case errors.Is(err, store.ErrCashMovementVoidExpired):
 			s.abortClient(c, http.StatusConflict, "cash movement void window expired")
+		case errors.Is(err, store.ErrAgentAdvanceInUse):
+			s.abortClient(c, http.StatusConflict, "agent advance already used")
 		default:
 			s.abortDB(c, err)
 		}

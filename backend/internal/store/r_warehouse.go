@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"fmt"
 	"strings"
 	"time"
@@ -13,11 +14,15 @@ import (
 
 var (
 	ErrInvalidKirimQuantities  = errors.New("invalid kirim quantities")
+	ErrKirimCommentRequired    = errors.New("kirim comment required")
 	ErrInvalidChiqimQuantities = errors.New("invalid chiqim quantities")
 	ErrInvalidExceptionCode    = errors.New("invalid exception code")
 	ErrInvalidExceptionAmount  = errors.New("invalid exception amount")
 	ErrKirimAlreadyComplete    = errors.New("kirim already complete")
 	ErrBalanceNotAvailable     = errors.New("balance not available")
+	ErrChiqimReceiverRequired  = errors.New("chiqim receiver required")
+	ErrChiqimReceiverNotFound  = errors.New("chiqim receiver not found")
+	ErrChiqimTransportRequired = errors.New("chiqim transport required")
 )
 
 func isValidExceptionCode(code string) bool {
@@ -410,6 +415,11 @@ func (r *Repo) ListWarehouseZayavkaCargoItems(
 	return items, rows.Err()
 }
 
+// kirimCommentRequired: kelgan son kutilgan qoldiqqa teng bo'lmasa izoh kerak.
+func kirimCommentRequired(received, expected float64, comment string) bool {
+	return math.Abs(received-expected) > 1e-9 && comment == ""
+}
+
 func (r *Repo) AcceptWarehouseKirim(
 	ctx context.Context,
 	warehouseID int64,
@@ -593,8 +603,9 @@ func (r *Repo) AcceptWarehouseKirim(
 	}
 
 	remaining := shippedQuantity - existingAccepted - existingRejected
-	if receivedQuantity > remaining {
-		return ErrInvalidKirimQuantities
+	// Faktda ko'proq kelishi mumkin; son kutilgandan farq qilsa izoh majburiy.
+	if kirimCommentRequired(receivedQuantity, remaining, comment) {
+		return ErrKirimCommentRequired
 	}
 
 	newAcceptedTotal := existingAccepted + acceptedQuantity
@@ -654,6 +665,9 @@ func (r *Repo) AcceptWarehouseKirim(
 		trackingID,
 		acceptedBy,
 	).Scan(&grnID); err != nil {
+		return err
+	}
+	if err := markTripArrivedTx(ctx, tx, models.TruckTripKindTracking, trackingID); err != nil {
 		return err
 	}
 
@@ -1284,26 +1298,142 @@ func (r *Repo) GetWarehouseBalanceItemDetail(
 	return detail, nil
 }
 
+// DispatchWarehouseChiqim bitta GDN (chiqim hujjati) yaratadi: bir nechta balans qatori,
+// ichki ombor uchun mijoz va mashina ma'lumotlari bilan. To'liq chiqarilgan qator
+// 'chiqarilgan' statusiga o'tadi va balansdan yo'qoladi. Qaytaradi: GDN id.
 func (r *Repo) DispatchWarehouseChiqim(
 	ctx context.Context,
 	warehouseID int64,
 	request models.AcceptWarehouseChiqimRequest,
 	dispatchedBy int64,
-) error {
-	balanceItemID := request.BalanceItemID
-	dispatchedQuantity := request.DispatchedQuantity
-	recipientName := strings.TrimSpace(request.RecipientName)
-	comment := strings.TrimSpace(request.Comment)
-
-	if dispatchedQuantity <= 0 {
-		return ErrInvalidChiqimQuantities
+) (int64, error) {
+	lines := request.NormalizedLines()
+	if len(lines) == 0 {
+		return 0, ErrInvalidChiqimQuantities
 	}
+	seen := make(map[int64]struct{}, len(lines))
+	for _, line := range lines {
+		if line.BalanceItemID <= 0 || line.DispatchedQuantity <= 0 {
+			return 0, ErrInvalidChiqimQuantities
+		}
+		if _, dup := seen[line.BalanceItemID]; dup {
+			return 0, ErrInvalidChiqimQuantities
+		}
+		seen[line.BalanceItemID] = struct{}{}
+	}
+
+	recipientName := strings.TrimSpace(request.RecipientName)
+	carNumber := strings.TrimSpace(request.CarNumber)
+	driverName := strings.TrimSpace(request.DriverName)
+	driverPhone := strings.TrimSpace(request.DriverPhone)
+	receiverID := request.ReceiverID
 
 	tx, err := r.store.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
+
+	var warehouseType string
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT warehouse_type FROM warehouses WHERE id = $1 AND deleted_at IS NULL`,
+		warehouseID,
+	).Scan(&warehouseType); err != nil {
+		return 0, err
+	}
+	if warehouseType == models.WarehouseTypeIchki {
+		if receiverID <= 0 {
+			return 0, ErrChiqimReceiverRequired
+		}
+		if carNumber == "" {
+			return 0, ErrChiqimTransportRequired
+		}
+	}
+	if receiverID > 0 {
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT name FROM receivers WHERE id = $1`,
+			receiverID,
+		).Scan(&recipientName); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, ErrChiqimReceiverNotFound
+			}
+			return 0, err
+		}
+	}
+
+	var dispatchedByUsername string
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT COALESCE((SELECT username FROM users WHERE id = $1), '')`,
+		dispatchedBy,
+	).Scan(&dispatchedByUsername); err != nil {
+		return 0, err
+	}
+
+	var gdnID int64
+	if err := tx.QueryRowContext(
+		ctx,
+		`INSERT INTO warehouse_gdn (
+			warehouse_id, recipient_name, created_by,
+			receiver_id, car_number, driver_name, driver_phone, truck_id
+		) VALUES ($1, NULLIF($2, ''), $3, NULLIF($4, 0), NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, 0))
+		RETURNING id`,
+		warehouseID,
+		recipientName,
+		dispatchedBy,
+		receiverID,
+		carNumber,
+		driverName,
+		driverPhone,
+		request.TruckID,
+	).Scan(&gdnID); err != nil {
+		return 0, err
+	}
+
+	meta := chiqimGdnMeta{
+		recipientName:        recipientName,
+		receiverID:           receiverID,
+		carNumber:            carNumber,
+		driverName:           driverName,
+		driverPhone:          driverPhone,
+		dispatchedBy:         dispatchedBy,
+		dispatchedByUsername: dispatchedByUsername,
+	}
+	for _, line := range lines {
+		if err := dispatchWarehouseChiqimLineTx(ctx, tx, warehouseID, gdnID, line, meta); err != nil {
+			return 0, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return gdnID, nil
+}
+
+type chiqimGdnMeta struct {
+	recipientName        string
+	receiverID           int64
+	carNumber            string
+	driverName           string
+	driverPhone          string
+	dispatchedBy         int64
+	dispatchedByUsername string
+}
+
+func dispatchWarehouseChiqimLineTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	warehouseID int64,
+	gdnID int64,
+	line models.WarehouseChiqimLineInput,
+	meta chiqimGdnMeta,
+) error {
+	balanceItemID := line.BalanceItemID
+	dispatchedQuantity := line.DispatchedQuantity
+	comment := strings.TrimSpace(line.Comment)
 
 	var balanceID int64
 	var cargoItemID int64
@@ -1321,9 +1451,8 @@ func (r *Repo) DispatchWarehouseChiqim(
 	var model sql.NullString
 	var measurementUnit string
 	var batch sql.NullString
-	var dispatchedByUsername string
 
-	err = tx.QueryRowContext(
+	err := tx.QueryRowContext(
 		ctx,
 		`SELECT b.id,
 		        b.cargo_item_id,
@@ -1340,20 +1469,17 @@ func (r *Repo) DispatchWarehouseChiqim(
 		        b.name,
 		        b.model,
 		        COALESCE(mu.short_name, mu.name, ''),
-		        b.batch,
-		        COALESCE(u.username, '')
+		        b.batch
 		 FROM warehouse_balance_items b
 		 JOIN warehouses w ON w.id = b.warehouse_id
 		 LEFT JOIN trackings t ON t.id = b.tracking_id
 		 LEFT JOIN zayavkas z ON z.id = b.zayavka_id
 		 LEFT JOIN regions rg ON rg.id = z.region_id
 		 LEFT JOIN measurement_units mu ON mu.id = b.measurement_unit_id
-		 LEFT JOIN users u ON u.id = $3
 		 WHERE b.id = $1 AND b.warehouse_id = $2
 		 FOR UPDATE OF b`,
 		balanceItemID,
 		warehouseID,
-		dispatchedBy,
 	).Scan(
 		&balanceID,
 		&cargoItemID,
@@ -1371,7 +1497,6 @@ func (r *Repo) DispatchWarehouseChiqim(
 		&model,
 		&measurementUnit,
 		&batch,
-		&dispatchedByUsername,
 	)
 	if err != nil {
 		return err
@@ -1403,19 +1528,6 @@ func (r *Repo) DispatchWarehouseChiqim(
 		balanceAfter = 0
 	}
 
-	var gdnID int64
-	if err := tx.QueryRowContext(
-		ctx,
-		`INSERT INTO warehouse_gdn (warehouse_id, recipient_name, created_by)
-		 VALUES ($1, NULLIF($2, ''), $3)
-		 RETURNING id`,
-		warehouseID,
-		recipientName,
-		dispatchedBy,
-	).Scan(&gdnID); err != nil {
-		return err
-	}
-
 	var gdnLineID int64
 	if err := tx.QueryRowContext(
 		ctx,
@@ -1443,10 +1555,12 @@ func (r *Repo) DispatchWarehouseChiqim(
 			zayavka_id, zayavka_name, region_id, region_name,
 			cargo_name, cargo_model, measurement_unit, batch,
 			available_quantity, dispatched_quantity, balance_after,
-			recipient_name, comment, dispatched_by, dispatched_by_username
+			recipient_name, comment, dispatched_by, dispatched_by_username,
+			gdn_id, receiver_id, dispatch_car_number, driver_name, driver_phone
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-			$13, $14, $15, $16, $17, $18, $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23
+			$13, $14, $15, $16, $17, $18, $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23,
+			$24, NULLIF($25, 0), NULLIF($26, ''), NULLIF($27, ''), NULLIF($28, '')
 		)`,
 		gdnLineID,
 		balanceID,
@@ -1467,15 +1581,20 @@ func (r *Repo) DispatchWarehouseChiqim(
 		currentQuantity,
 		dispatchedQuantity,
 		balanceAfter,
-		recipientName,
+		meta.recipientName,
 		comment,
-		dispatchedBy,
-		dispatchedByUsername,
+		meta.dispatchedBy,
+		meta.dispatchedByUsername,
+		gdnID,
+		meta.receiverID,
+		meta.carNumber,
+		meta.driverName,
+		meta.driverPhone,
 	); err != nil {
 		return err
 	}
 
-	if _, err := tx.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`UPDATE warehouse_balance_items
 		 SET quantity = $1, status = $2
@@ -1483,11 +1602,8 @@ func (r *Repo) DispatchWarehouseChiqim(
 		balanceAfter,
 		newStatus,
 		balanceID,
-	); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	)
+	return err
 }
 
 func (r *Repo) ListRecentWarehouseChiqimItems(
@@ -1525,7 +1641,12 @@ func (r *Repo) listWarehouseChiqimTransactions(
 	               t.dispatched_by_username,
 	               COALESCE(t.dispatched_by, 0),
 	               t.dispatched_at,
-	               COALESCE(t.comment, '')
+	               COALESCE(t.comment, ''),
+	               COALESCE(t.gdn_id, 0),
+	               COALESCE(t.receiver_id, 0),
+	               COALESCE(t.dispatch_car_number, ''),
+	               COALESCE(t.driver_name, ''),
+	               COALESCE(t.driver_phone, '')
 	        FROM warehouse_chiqim_transactions t
 	        WHERE t.warehouse_id = $1
 	        ORDER BY t.dispatched_at DESC, t.id DESC`
@@ -1570,6 +1691,11 @@ func (r *Repo) listWarehouseChiqimTransactions(
 			&item.DispatchedByUserID,
 			&dispatchedAt,
 			&item.Comment,
+			&item.GdnID,
+			&item.ReceiverID,
+			&item.DispatchCarNumber,
+			&item.DriverName,
+			&item.DriverPhone,
 		); err != nil {
 			return nil, err
 		}

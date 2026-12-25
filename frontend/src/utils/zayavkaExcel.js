@@ -5,7 +5,7 @@ const TEMPLATE_HEADERS = [
   "Og'irligi (kg)",
   'Hajmi (m3)',
   "O'lchov birligi",
-  'Batch',
+  'Izoh',
 ]
 
 export async function downloadCargoTemplate(units = []) {
@@ -142,7 +142,7 @@ export function parseCargoExcel(file, units) {
             'volume_m3',
           ]),
           unit: findHeaderIndex(headerRow, ["o'lchov birligi", 'olchov birligi']),
-          batch: findHeaderIndex(headerRow, ['batch']),
+          batch: findHeaderIndex(headerRow, ['izoh', 'batch']),
         }
 
         if (

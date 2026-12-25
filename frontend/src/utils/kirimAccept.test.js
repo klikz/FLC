@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isKirimCommentRequired,
+  applyKirimField,
   buildKirimAcceptPayload,
   isExceptionAmountRequired,
   validateKirimAcceptPayload,
@@ -52,5 +54,38 @@ describe('kirimAccept utils', () => {
         comment: '',
       }).amount_usd,
     ).toBe(0)
+  })
+})
+
+describe('applyKirimField', () => {
+  const base = { received_quantity: 10, accepted_quantity: 10, rejected_quantity: 0 }
+
+  it('derives rejected from accepted', () => {
+    expect(applyKirimField(base, 'accepted_quantity', '7')).toMatchObject({ rejected_quantity: 3 })
+  })
+
+  it('moves received changes into accepted, keeping rejected', () => {
+    expect(applyKirimField(base, 'received_quantity', '102')).toMatchObject({
+      accepted_quantity: 102,
+      rejected_quantity: 0,
+    })
+    expect(
+      applyKirimField({ ...base, accepted_quantity: 8, rejected_quantity: 2 }, 'received_quantity', '7'),
+    ).toMatchObject({ accepted_quantity: 5, rejected_quantity: 2 })
+  })
+
+  it('requires a comment only when received differs from expected', () => {
+    expect(isKirimCommentRequired('10', 10)).toBe(false)
+    expect(isKirimCommentRequired('102', 10)).toBe(true)
+    expect(isKirimCommentRequired(8, 10)).toBe(true)
+  })
+
+  it('derives accepted from rejected and never goes negative', () => {
+    expect(applyKirimField(base, 'rejected_quantity', '4')).toMatchObject({ accepted_quantity: 6 })
+    expect(applyKirimField(base, 'rejected_quantity', '15')).toMatchObject({ accepted_quantity: 0 })
+  })
+
+  it('keeps null state', () => {
+    expect(applyKirimField(null, 'accepted_quantity', '1')).toBeNull()
   })
 })

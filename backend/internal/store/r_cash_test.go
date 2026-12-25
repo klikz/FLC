@@ -28,23 +28,34 @@ func TestSummarizeCashMovements(t *testing.T) {
 func TestResolveCashKindMutual(t *testing.T) {
 	t.Parallel()
 
+	// Eski "Tracking uchun" endi oddiy mijoz kirimi.
 	kind, err := resolveCashKind(models.CreateCashMovementRequest{Kind: models.CashKindReceiverTrackingIn})
-	if err != nil || kind != models.CashKindReceiverTrackingIn {
+	if err != nil || kind != models.CashKindReceiverAdvanceIn {
 		t.Fatalf("tracking in: %v %q", err, kind)
 	}
-	kind, err = resolveCashKind(models.CreateCashMovementRequest{Kind: models.CashKindAgentAdvanceGrant})
-	if err == nil {
-		t.Fatalf("agent advance grant should be rejected, got %q", kind)
-	}
-	kind, err = resolveCashKind(models.CreateCashMovementRequest{Kind: models.CashKindReceiverCrossSettle})
-	if err == nil {
-		t.Fatalf("cross settle should be rejected, got %q", kind)
+	for _, rejected := range []string{
+		models.CashKindReceiverCrossSettle,
+		models.CashKindReceiverAdvanceApply,
+	} {
+		if kind, err := resolveCashKind(models.CreateCashMovementRequest{Kind: rejected}); err == nil {
+			t.Fatalf("%s should be rejected, got %q", rejected, kind)
+		}
 	}
 	kind, err = resolveCashKind(models.CreateCashMovementRequest{
 		Direction: models.CashMovementDirectionIn, WarehouseTransferID: 20,
 	})
-	if err != nil || kind != models.CashKindReceiverTrackingIn {
+	if err != nil || kind != models.CashKindReceiverAdvanceIn {
 		t.Fatalf("direction+transfer: %v %q", err, kind)
+	}
+	kind, err = resolveCashKind(models.CreateCashMovementRequest{Kind: models.CashKindWarehousePaymentOut})
+	if err != nil || kind != models.CashKindWarehousePaymentOut {
+		t.Fatalf("warehouse out: %v %q", err, kind)
+	}
+	for _, allowed := range []string{models.CashKindAgentAdvanceGrant, models.CashKindAgentAdvanceApply} {
+		kind, err = resolveCashKind(models.CreateCashMovementRequest{Kind: allowed})
+		if err != nil || kind != allowed {
+			t.Fatalf("%s: %v %q", allowed, err, kind)
+		}
 	}
 }
 
@@ -112,12 +123,6 @@ func TestReceiverOwedDebtAndSettleClamp(t *testing.T) {
 	}
 	if got := receiverOwed(200, 250); got != 0 {
 		t.Fatalf("overpay owed=%v", got)
-	}
-	if got := receiverDebt(100, 250); got != 150 {
-		t.Fatalf("debt=%v", got)
-	}
-	if got := receiverDebt(300, 100); got != 0 {
-		t.Fatalf("credit debt=%v", got)
 	}
 	settle, excess := clampSettle(150, 100)
 	if settle != 100 || excess != 50 {
@@ -221,7 +226,7 @@ func TestAttachPayableClientsIncludesTransfer(t *testing.T) {
 	}
 }
 
-func TestSumPayableUnpaidAndReceiverNetBalance(t *testing.T) {
+func TestSumPayableUnpaidTotals(t *testing.T) {
 	t.Parallel()
 	items := []models.CashPayableItem{
 		{RemainingUSD: 100, RemainingCNY: 720},
@@ -233,20 +238,6 @@ func TestSumPayableUnpaidAndReceiverNetBalance(t *testing.T) {
 		t.Fatalf("unpaid=%v/%v", unpaidUSD, unpaidCNY)
 	}
 
-	// To'lov balansni kamaytiradi: +1000 − 500 to'lov → +500.
-	afterCreditPayUSD, afterCreditPayCNY := receiverNetBalance(1000, 0, 500, 0)
-	if afterCreditPayUSD != 500 || afterCreditPayCNY != 0 {
-		t.Fatalf("credit pay balance=%v/%v", afterCreditPayUSD, afterCreditPayCNY)
-	}
-	// −1000 (advance 0, tracking_in 1000) − yana 500 to'lov → −1500.
-	afterDebtPayUSD, afterDebtPayCNY := receiverNetBalance(0, 0, 1500, 0)
-	if afterDebtPayUSD != -1500 || afterDebtPayCNY != 0 {
-		t.Fatalf("debt pay balance=%v/%v", afterDebtPayUSD, afterDebtPayCNY)
-	}
-	creditUSD, creditCNY := receiverNetBalance(200, 1440, unpaidUSD, unpaidCNY)
-	if creditUSD != 60 || creditCNY != 432 {
-		t.Fatalf("credit=%v/%v", creditUSD, creditCNY)
-	}
 }
 
 func TestSumAgentPayableUnpaidTotals(t *testing.T) {
@@ -262,60 +253,38 @@ func TestSumAgentPayableUnpaidTotals(t *testing.T) {
 	}
 }
 
-func TestLeftoverAdvanceCoversNegativeBalance(t *testing.T) {
+func TestComputeReceiverPosition(t *testing.T) {
 	t.Parallel()
-
-	if got := leftoverAdvance(80, 100); got != 0 {
-		t.Fatalf("qarz leftover=%v want 0", got)
+	cases := []struct {
+		name string
+		lane receiverMoneyLane
+		want receiverPosition
+	}{
+		{
+			name: "oldindan to'lov, hali sarflanmagan",
+			lane: receiverMoneyLane{AdvanceIn: 100, UnpaidAgent: 30, UnpaidWarehouse: 20},
+			want: receiverPosition{Deposited: 100, Net: 100, Advance: 100, Unpaid: 50, Final: 50},
+		},
+		{
+			name: "mijoz nomidan 60 — oldindandan yechiladi",
+			lane: receiverMoneyLane{AdvanceIn: 100, CrossSettle: 60},
+			want: receiverPosition{Deposited: 100, Spent: 60, Net: 40, Advance: 40, Final: 40},
+		},
+		{
+			name: "oldindan tugadi — qolgani qarz",
+			lane: receiverMoneyLane{AdvanceIn: 100, CrossSettle: 130, UnpaidWarehouse: 20},
+			want: receiverPosition{Deposited: 100, Spent: 130, Net: -30, Debt: 30, Unpaid: 20, Final: -50},
+		},
+		{
+			name: "eski tracking_in balansga ta'sir qilmaydi",
+			lane: receiverMoneyLane{AdvanceIn: 1200, TrackingIn: 1675},
+			want: receiverPosition{Deposited: 2875, Spent: 1675, Net: 1200, Advance: 1200, Final: 1200},
+		},
 	}
-	if got := leftoverAdvance(150, 100); got != 50 {
-		t.Fatalf("excess leftover=%v want 50", got)
-	}
-	if got := leftoverAdvance(80, 0); got != 80 {
-		t.Fatalf("no tracking leftover=%v want 80", got)
-	}
-
-	// Oldindan 80, balans −100 (tracking_in) → Oldindan 0, balans −20, qarz saqlanadi.
-	raw := 80.0
-	trackingIn := 100.0
-	unpaid := 50.0
-	avail := leftoverAdvance(raw, trackingIn)
-	allocs, left := allocateAdvanceToUnpaid(avail, []unpaidCashSource{
-		{Kind: "tracking", SourceID: 1, RemainingUSD: unpaid},
-	}, false)
-	if len(allocs) != 0 || left != 0 {
-		t.Fatalf("cover balans first: allocs=%+v leftover=%v", allocs, left)
-	}
-	adv := leftoverAdvance(raw, trackingIn)
-	bal, _ := receiverNetBalance(raw, 0, trackingIn, 0)
-	debt := receiverDebt(adv, unpaid)
-	if adv != 0 || bal != -20 || debt != 50 {
-		t.Fatalf("after oldindan: oldindan=%v balans=%v qarz=%v", adv, bal, debt)
-	}
-
-	// Oldindan 150 yetadi: avval −100 yopiladi, 50 unpaid FIFO.
-	raw = 150
-	avail = leftoverAdvance(raw, trackingIn)
-	allocs, left = allocateAdvanceToUnpaid(avail, []unpaidCashSource{
-		{Kind: "tracking", SourceID: 1, RemainingUSD: unpaid},
-	}, false)
-	if len(allocs) != 1 || allocs[0].AmountUSD != 50 || left != 0 {
-		t.Fatalf("cover then unpaid: %+v leftover=%v", allocs, left)
-	}
-	rawAfterApply := roundMoney(raw - allocs[0].AmountUSD)
-	adv = leftoverAdvance(rawAfterApply, trackingIn)
-	bal, _ = receiverNetBalance(rawAfterApply, 0, trackingIn, 0)
-	debt = receiverDebt(adv, 0)
-	if adv != 0 || bal != 0 || debt != 0 {
-		t.Fatalf("fully covered: oldindan=%v balans=%v qarz=%v", adv, bal, debt)
-	}
-
-	// Qarz yo‘q: oldindan 80, unpaid 50 → 50 yechiladi, 30 float.
-	allocs, left = allocateAdvanceToUnpaid(leftoverAdvance(80, 0), []unpaidCashSource{
-		{Kind: "tracking", SourceID: 1, RemainingUSD: 50},
-	}, false)
-	if len(allocs) != 1 || allocs[0].AmountUSD != 50 || left != 30 {
-		t.Fatalf("unpaid only: %+v leftover=%v", allocs, left)
+	for _, tc := range cases {
+		if got := computeReceiverPosition(tc.lane); got != tc.want {
+			t.Fatalf("%s: got %+v want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { fetchWarehouseBalanceItem } from '../services/api'
+import { formatDateTime } from '../utils/formatters'
 import { formatCnyMasked, formatUsdMasked, MONEY_MASK } from '../utils/money'
-import {
-  getExceptionCodeLabel,
-  getExceptionStatusLabel,
-} from '../utils/warehouseExceptions'
+import { transferStatusLabel } from '../utils/transferStatus'
+import { getExceptionCodeLabel, getExceptionStatusLabel } from '../utils/warehouseExceptions'
+import { Badge, Card, EmptyState, InfoGrid, Page, PageHeader, Plate, Skeleton } from '../ui'
 
 const BALANCE_STATUS_LABELS = {
   omborda: 'Omborda',
@@ -13,35 +13,22 @@ const BALANCE_STATUS_LABELS = {
   chiqarilgan: 'Chiqarilgan',
 }
 
-const TRANSFER_STATUS_LABELS = {
-  in_transit: "Yo'lda",
-  partially_received: 'Qisman qabul qilingan',
-  received: 'Qabul qilingan',
-}
-
-function formatDateTime(value) {
-  if (!value) return '—'
-  return new Date(value).toLocaleString('uz-UZ')
-}
-
-function formatDate(value) {
-  if (!value) return '—'
-  return value
-}
-
-function costSourceLabel(row) {
-  if (row.warehouse_transfer_id) return `Transfer #${row.warehouse_transfer_id}`
-  if (row.tracking_id) return `Tracking #${row.tracking_id}`
+function costSource(row) {
+  if (row.warehouse_transfer_id) {
+    return (
+      <Link to={`/ombor/ichki/transfer/${row.warehouse_transfer_id}`} className="ui-link">
+        Transfer #{row.warehouse_transfer_id}
+      </Link>
+    )
+  }
+  if (row.tracking_id) {
+    return (
+      <Link to={`/tracking/${row.tracking_id}`} className="ui-link">
+        Tracking #{row.tracking_id}
+      </Link>
+    )
+  }
   return '—'
-}
-
-function MetaCell({ label, children }) {
-  return (
-    <div className="bid-meta__cell">
-      <span className="bid-meta__label">{label}</span>
-      <span className="bid-meta__value">{children}</span>
-    </div>
-  )
 }
 
 function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
@@ -82,75 +69,130 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
   const costSummary = data?.cost_summary || {}
   const unitCosts = data?.unit_costs || []
   const canViewMoney = data?.can_view_money !== false
+  const unit = item?.measurement_unit || ''
 
   return (
-    <section className="content-card content-card--fill balans-item-detail-page">
-      <div className="content-card__header content-card__header--compact">
-        <Link to={backPath} className="back-link">
-          ← Balansga qaytish
-        </Link>
-        <h1>{item ? item.name : 'Yuk tafsiloti'}</h1>
-        {item && (
-          <p>
-            {warehouse?.name || 'Ombor'} · Zayavka #{item.zayavka_id}
-            {item.zayavka_name ? ` · ${item.zayavka_name}` : ''}
-          </p>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        back={{ to: backPath, label: 'Balans' }}
+        title={item ? `${item.name}${item.model ? ` · ${item.model}` : ''}` : 'Yuk tafsiloti'}
+        badges={
+          item && (
+            <>
+              <Badge tone={item.status === 'omborda' ? 'success' : 'violet'}>
+                {BALANCE_STATUS_LABELS[item.status] || item.status}
+              </Badge>
+              {item.has_open_exception && <Badge tone="danger">Muammo</Badge>}
+            </>
+          )
+        }
+        subtitle={
+          item &&
+          `${warehouse?.name || 'Ombor'} · Zayavka #${item.zayavka_id}${item.zayavka_name ? ` · ${item.zayavka_name}` : ''}`
+        }
+      />
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && !item && <p className="content-message">Yuk topilmadi</p>}
+      {loading && <Skeleton rows={5} />}
+      {!loading && !item && <EmptyState>Yuk topilmadi</EmptyState>}
 
       {!loading && item && (
-        <div className="bid-layout">
-          <div className="bid-meta">
-            <MetaCell label="Model">{item.model || '—'}</MetaCell>
-            <MetaCell label="Batch">{item.batch || '—'}</MetaCell>
-            <MetaCell label="Miqdor">
-              {item.quantity} {item.measurement_unit || ''}
-            </MetaCell>
-            <MetaCell label="Mavjud">
-              {item.available_quantity ?? item.quantity} {item.measurement_unit || ''}
-            </MetaCell>
-            <MetaCell label="Status">
-              {BALANCE_STATUS_LABELS[item.status] || item.status}
-              {item.has_open_exception ? (
-                <span className="zayavka-issue-label bid-meta__issue">Muammo</span>
-              ) : null}
-            </MetaCell>
-            <MetaCell label="Kelgan">{formatDateTime(item.created_at)}</MetaCell>
-            <MetaCell label="Ortilgan">{item.shipped_quantity ?? '—'}</MetaCell>
-            <MetaCell label="Qabul">{item.accepted_quantity ?? '—'}</MetaCell>
+        <>
+          <InfoGrid
+            items={[
+              { label: 'Izoh', value: item.batch || '—' },
+              { label: 'Miqdor', value: `${item.quantity} ${unit}` },
+              { label: 'Mavjud', value: `${item.available_quantity ?? item.quantity} ${unit}` },
+              { label: 'Ortilgan', value: item.shipped_quantity ?? '—' },
+              { label: 'Qabul', value: item.accepted_quantity ?? '—' },
+              { label: 'Kelgan', value: formatDateTime(item.created_at) },
+              { label: 'Umumiy tan narx', value: canViewMoney ? `${formatUsdMasked(costSummary.total_cost_usd, true)} / ${formatCnyMasked(costSummary.total_cost_cny, true)}` : MONEY_MASK },
+              {
+                label: "O'rtacha donasi",
+                value: canViewMoney
+                  ? `${formatUsdMasked(costSummary.avg_unit_cost_usd, true)} / ${formatCnyMasked(costSummary.avg_unit_cost_cny, true)}`
+                  : MONEY_MASK,
+              },
+            ]}
+          />
+
+          <div className="ui-cols-2">
+            <Card title="Tracking" icon="🚚">
+              {!tracking ? (
+                <EmptyState>Tracking yo&apos;q</EmptyState>
+              ) : (
+                <InfoGrid
+                  items={[
+                    {
+                      label: 'Tracking',
+                      value: (
+                        <Link to={`/tracking/${tracking.id}`} className="ui-link">
+                          #{tracking.id}
+                        </Link>
+                      ),
+                    },
+                    { label: 'Mashina', value: tracking.car_number ? <Plate>{tracking.car_number}</Plate> : '—' },
+                    { label: 'Sana', value: tracking.loading_date || '—' },
+                    { label: 'Agent', value: tracking.agent_name || '—' },
+                    { label: 'Ombor', value: tracking.warehouse_name || '—' },
+                  ]}
+                />
+              )}
+            </Card>
+
+            <Card title="Muammolar" icon="⚠" count={exceptions.length}>
+              {exceptions.length === 0 ? (
+                <EmptyState>Muammo yo&apos;q</EmptyState>
+              ) : (
+                <div className="ui-table-wrap">
+                  <table className="ui-table">
+                    <thead>
+                      <tr>
+                        <th>Turi</th>
+                        <th className="ui-num">Miqdor</th>
+                        <th>Status</th>
+                        <th>Izoh</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {exceptions.map((exception) => (
+                        <tr key={exception.id} className={exception.status !== 'resolved' ? 'is-issue' : undefined}>
+                          <td>
+                            <div className="ui-cell">
+                              <strong>{getExceptionCodeLabel(exception.exception_code)}</strong>
+                              <small>{formatDateTime(exception.created_at)}</small>
+                            </div>
+                          </td>
+                          <td className="ui-num">{exception.quantity}</td>
+                          <td>
+                            <Badge tone={exception.status === 'resolved' ? 'success' : 'danger'}>
+                              {getExceptionStatusLabel(exception.status)}
+                            </Badge>
+                          </td>
+                          <td>
+                            {exception.comment || '—'}
+                            {exception.created_by_username && <span className="ui-muted"> · {exception.created_by_username}</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
           </div>
 
-          <section className="bid-section">
-            <h2>Tracking</h2>
-            {!tracking && <p className="bid-empty">Tracking yo&apos;q</p>}
-            {tracking && (
-              <div className="bid-meta bid-meta--sub">
-                <MetaCell label="ID">
-                  <Link to={`/tracking/${tracking.id}`}>#{tracking.id}</Link>
-                </MetaCell>
-                <MetaCell label="Mashina">{tracking.car_number || '—'}</MetaCell>
-                <MetaCell label="Sana">{formatDate(tracking.loading_date)}</MetaCell>
-                <MetaCell label="Agent">{tracking.agent_name || '—'}</MetaCell>
-                <MetaCell label="Ombor">{tracking.warehouse_name || '—'}</MetaCell>
-              </div>
-            )}
-          </section>
-
-          <section className="bid-section">
-            <h2>Kirim tarixi</h2>
-            {kirimHistory.length === 0 && <p className="bid-empty">Yozuv yo&apos;q</p>}
-            {kirimHistory.length > 0 && (
-              <div className="table-wrap">
-                <table className="data-table data-table--compact">
+          <Card title="Kirim tarixi" icon="📥" count={kirimHistory.length}>
+            {kirimHistory.length === 0 ? (
+              <EmptyState>Yozuv yo&apos;q</EmptyState>
+            ) : (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
                   <thead>
                     <tr>
                       <th>Qachon</th>
-                      <th>Kelgan</th>
-                      <th>Qabul</th>
-                      <th>Rad</th>
+                      <th className="ui-num">Kelgan</th>
+                      <th className="ui-num">Qabul</th>
+                      <th className="ui-num">Rad</th>
                       <th>Mashina</th>
                       <th>Kim</th>
                       <th>Izoh</th>
@@ -159,11 +201,11 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
                   <tbody>
                     {kirimHistory.map((row) => (
                       <tr key={row.id}>
-                        <td className="data-table__date">{formatDateTime(row.accepted_at)}</td>
-                        <td>{row.received_quantity ?? row.quantity}</td>
-                        <td>{row.accepted_quantity ?? row.quantity}</td>
-                        <td>{row.rejected_quantity ?? 0}</td>
-                        <td>{row.car_number || '—'}</td>
+                        <td className="ui-muted">{formatDateTime(row.accepted_at)}</td>
+                        <td className="ui-num">{row.received_quantity ?? row.quantity}</td>
+                        <td className="ui-num">{row.accepted_quantity ?? row.quantity}</td>
+                        <td className="ui-num">{row.rejected_quantity ?? 0}</td>
+                        <td>{row.car_number ? <Plate>{row.car_number}</Plate> : '—'}</td>
                         <td>{row.accepted_by || '—'}</td>
                         <td>{row.comment || '—'}</td>
                       </tr>
@@ -172,49 +214,25 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
                 </table>
               </div>
             )}
-          </section>
+          </Card>
 
-          <section className="bid-section">
-            <h2>Muammolar</h2>
-            {exceptions.length === 0 && <p className="bid-empty">Muammo yo&apos;q</p>}
-            {exceptions.length > 0 && (
-              <div className="bid-exception-list">
-                {exceptions.map((exception) => (
-                  <article
-                    key={exception.id}
-                    className={`bid-exception${
-                      exception.status === 'resolved' ? ' bid-exception--resolved' : ''
-                    }`}
-                  >
-                    <strong>{getExceptionCodeLabel(exception.exception_code)}</strong>
-                    <span>{exception.quantity}</span>
-                    <span>{getExceptionStatusLabel(exception.status)}</span>
-                    <span>{formatDateTime(exception.created_at)}</span>
-                    <span className="bid-exception__note">
-                      {exception.comment || '—'}
-                      {exception.created_by_username ? ` · ${exception.created_by_username}` : ''}
-                    </span>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="bid-section">
-            <h2>{warehouseType === 'ichki' ? 'Transfer tarixi' : 'Ichki omborga yuklash'}</h2>
-            {transfers.length === 0 && <p className="bid-empty">Transfer yo&apos;q</p>}
-            {transfers.length > 0 && (
-              <div className="table-wrap">
-                <table className="data-table data-table--compact">
+          <Card
+            title={warehouseType === 'ichki' ? 'Transfer tarixi' : 'Ichki omborga yuklash'}
+            icon="🔁"
+            count={transfers.length}
+          >
+            {transfers.length === 0 ? (
+              <EmptyState>Transfer yo&apos;q</EmptyState>
+            ) : (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
                   <thead>
                     <tr>
-                      <th>ID</th>
-                      <th>Qayerdan</th>
-                      <th>Qayerga</th>
+                      <th>Transfer</th>
+                      <th>Yo&apos;nalish</th>
                       <th>Mashina</th>
                       <th>Sana</th>
-                      <th>Ortilgan</th>
-                      <th>Qabul</th>
+                      <th className="ui-num">Ortilgan / qabul</th>
                       <th>Status</th>
                     </tr>
                   </thead>
@@ -222,105 +240,74 @@ function BalansItemDetailPage({ warehouseType = 'tashqi' }) {
                     {transfers.map((row) => (
                       <tr key={`${row.transfer_id}-${row.created_at}`}>
                         <td>
-                          <Link to={`/ombor/ichki/transfer/${row.transfer_id}`}>
+                          <Link to={`/ombor/ichki/transfer/${row.transfer_id}`} className="ui-link">
                             #{row.transfer_id}
                           </Link>
                         </td>
-                        <td>{row.from_warehouse_name || '—'}</td>
-                        <td>{row.to_warehouse_name || '—'}</td>
-                        <td>{row.car_number || '—'}</td>
-                        <td>{row.loading_date || '—'}</td>
-                        <td>{row.shipped_quantity}</td>
-                        <td>{row.accepted_quantity}</td>
-                        <td>{TRANSFER_STATUS_LABELS[row.status] || row.status}</td>
+                        <td>
+                          {row.from_warehouse_name || '—'} <span className="ui-arrow">→</span> {row.to_warehouse_name || '—'}
+                        </td>
+                        <td>{row.car_number ? <Plate>{row.car_number}</Plate> : '—'}</td>
+                        <td className="ui-muted">{row.loading_date || '—'}</td>
+                        <td className="ui-num">
+                          {row.shipped_quantity} / {row.accepted_quantity}
+                        </td>
+                        <td>
+                          <Badge tone={row.status === 'received' ? 'success' : 'info'}>{transferStatusLabel(row.status)}</Badge>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-          </section>
+          </Card>
 
-          <section className="bid-section bid-section--costs">
-            <h2>Xarajatlar</h2>
-            <div className="bid-cost-summary">
-              <div className="bid-cost-summary__item">
-                <span>Umumiy (USD)</span>
-                <strong>{formatUsdMasked(costSummary.total_cost_usd, canViewMoney)}</strong>
-              </div>
-              <div className="bid-cost-summary__item">
-                <span>Umumiy (CNY)</span>
-                <strong>{formatCnyMasked(costSummary.total_cost_cny, canViewMoney)}</strong>
-              </div>
-              <div className="bid-cost-summary__item">
-                <span>O&apos;rtacha donasi</span>
-                <strong>
-                  {canViewMoney
-                    ? `${formatUsdMasked(costSummary.avg_unit_cost_usd, true)} / ${formatCnyMasked(costSummary.avg_unit_cost_cny, true)}`
-                    : MONEY_MASK}
-                </strong>
-              </div>
-              <div className="bid-cost-summary__item">
-                <span>Reja miqdor</span>
-                <strong>{costSummary.quantity ?? '—'}</strong>
-              </div>
-            </div>
-
-            {unitCosts.length === 0 && (
-              <p className="bid-empty">Batafsil xarajat yozuvlari yo&apos;q</p>
-            )}
-            {unitCosts.length > 0 && (
-              <div className="table-wrap">
-                <table className="data-table data-table--compact">
+          <Card title="Xarajat yozuvlari" icon="💵" count={unitCosts.length} actions={<span className="ui-muted ui-text-sm">Reja miqdor: {costSummary.quantity ?? '—'}</span>}>
+            {unitCosts.length === 0 ? (
+              <EmptyState>Batafsil xarajat yozuvlari yo&apos;q</EmptyState>
+            ) : (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
                   <thead>
                     <tr>
                       <th>Manba</th>
                       <th>Agent</th>
-                      <th>Miqdor</th>
-                      <th>Summa ($)</th>
-                      <th>Summa (¥)</th>
-                      <th>Donasi</th>
-                      <th>Kg</th>
-                      <th>m³</th>
+                      <th className="ui-num">Miqdor</th>
+                      <th className="ui-num">Summa</th>
+                      <th className="ui-num">Donasi</th>
+                      <th className="ui-num">kg · m³</th>
                       <th>Sana</th>
                     </tr>
                   </thead>
                   <tbody>
                     {unitCosts.map((row) => (
                       <tr key={row.id}>
-                        <td>
-                          {row.warehouse_transfer_id ? (
-                            <Link to={`/ombor/ichki/transfer/${row.warehouse_transfer_id}`}>
-                              {costSourceLabel(row)}
-                            </Link>
-                          ) : row.tracking_id ? (
-                            <Link to={`/tracking/${row.tracking_id}`}>{costSourceLabel(row)}</Link>
-                          ) : (
-                            costSourceLabel(row)
-                          )}
-                        </td>
+                        <td>{costSource(row)}</td>
                         <td>{row.agent_name || '—'}</td>
-                        <td>{row.shipped_quantity}</td>
-                        <td>{formatUsdMasked(row.amount_usd, canViewMoney)}</td>
-                        <td>{formatCnyMasked(row.amount_cny, canViewMoney)}</td>
-                        <td>
+                        <td className="ui-num">{row.shipped_quantity}</td>
+                        <td className="ui-num">
+                          {formatUsdMasked(row.amount_usd, canViewMoney)} / {formatCnyMasked(row.amount_cny, canViewMoney)}
+                        </td>
+                        <td className="ui-num">
                           {canViewMoney
                             ? `${formatUsdMasked(row.unit_cost, true)} / ${formatCnyMasked(row.unit_cost_cny, true)}`
                             : MONEY_MASK}
                         </td>
-                        <td>{Number(row.weight_kg || 0).toFixed(1)}</td>
-                        <td>{Number(row.volume_m3 || 0).toFixed(2)}</td>
-                        <td className="data-table__date">{formatDateTime(row.created_at)}</td>
+                        <td className="ui-num">
+                          {Number(row.weight_kg || 0).toFixed(1)} · {Number(row.volume_m3 || 0).toFixed(2)}
+                        </td>
+                        <td className="ui-muted">{formatDateTime(row.created_at)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-          </section>
-        </div>
+          </Card>
+        </>
       )}
-    </section>
+    </Page>
   )
 }
 

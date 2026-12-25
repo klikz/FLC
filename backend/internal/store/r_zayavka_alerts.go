@@ -128,7 +128,7 @@ func (r *Repo) listOverdueTrackingArrivals(ctx context.Context) ([]models.Zayavk
 	rows, err := r.store.db.QueryContext(
 		ctx,
 		`SELECT t.id,
-		        t.zayavka_id,
+		        COALESCE(t.zayavka_id, 0),
 		        COALESCE(z.general_name, ''),
 		        COALESCE(a.name, ''),
 		        t.car_number,

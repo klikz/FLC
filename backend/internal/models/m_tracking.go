@@ -29,12 +29,15 @@ type Tracking struct {
 	LoadingDate            string  `json:"loading_date"`
 	ExpectedArrivalDate    string  `json:"expected_arrival_date,omitempty"`
 	CarNumber              string  `json:"car_number"`
-	AmountUSD              float64 `json:"amount_usd"`
+	GPSDevice              string  `json:"gps_device,omitempty"`
+	TruckID                int64   `json:"truck_id,omitempty"`
+	DriverName             string  `json:"driver_name,omitempty"`
+	AmountUSD             float64 `json:"amount_usd"`
 	ExtraCostsUSD          float64 `json:"extra_costs_usd"`
 	UsdCnyRate             float64 `json:"usd_cny_rate,omitempty"`
 	AmountCNY              float64 `json:"amount_cny"`
 	ExtraCostsCNY          float64 `json:"extra_costs_cny"`
-	Currency               string  `json:"currency,omitempty"`
+	Currency              string  `json:"currency,omitempty"`
 	AgentAmountUSD         float64 `json:"agent_amount_usd,omitempty"`
 	AgentAmountCNY         float64 `json:"agent_amount_cny,omitempty"`
 	AgentCurrency          string  `json:"agent_currency,omitempty"`
@@ -95,7 +98,11 @@ type CreateTrackingRequest struct {
 	AgentID             int64                    `json:"agent_id" binding:"required"`
 	LoadingDate         string                   `json:"loading_date" binding:"required"`
 	ExpectedArrivalDate string                   `json:"expected_arrival_date" binding:"required"`
-	CarNumber           string                   `json:"car_number" binding:"required"`
+	TruckID             int64                    `json:"truck_id"`
+	CarNumber           string                   `json:"car_number"`
+	GPSDevice           string                   `json:"gps_device"`
+	DriverName         string                   `json:"-"`
+	DriverPhone         string                   `json:"-"`
 	AmountUSD           float64                  `json:"amount_usd" binding:"gte=0"`
 	AmountCNY           float64                  `json:"amount_cny" binding:"gte=0"`
 	ExtraCostsUSD       float64                  `json:"extra_costs_usd" binding:"gte=0"`

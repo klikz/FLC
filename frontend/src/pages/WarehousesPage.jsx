@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createWarehouse, deleteWarehouse, fetchWarehouses } from '../services/api'
+import InlineCreateCard from '../components/InlineCreateCard'
+import { formatDateTime } from '../utils/formatters'
+import { Button, Card, Count, EmptyState, Field, Page, PageHeader, Skeleton } from '../ui'
 
 const PAGE_COPY = {
   tashqi: {
@@ -85,80 +88,69 @@ function WarehousesPage({ warehouseType = 'tashqi' }) {
   }
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>{copy.title}</h1>
-          <p>{copy.description}</p>
-        </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => setShowForm((open) => !open)}
-        >
-          {showForm ? 'Bekor qilish' : copy.button}
-        </button>
-      </div>
+    <Page>
+      <PageHeader
+        title={copy.title}
+        badges={<Count>{items.length}</Count>}
+        subtitle={copy.description}
+        actions={
+          <Button variant={showForm ? 'ghost' : 'primary'} onClick={() => setShowForm((open) => !open)}>
+            {showForm ? 'Bekor qilish' : `＋ ${copy.button}`}
+          </Button>
+        }
+      />
 
       {showForm && (
-        <form className="create-user-form" onSubmit={handleCreate}>
-          <h2>{copy.formTitle}</h2>
-          <div className="create-user-form__grid create-user-form__grid--stacked">
-            <label>
-              Nomi
-              <input
-                name="name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder={copy.placeholder}
-                required
-              />
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? 'Yaratilmoqda...' : 'Yaratish'}
-          </button>
-        </form>
+        <InlineCreateCard title={copy.formTitle} onSubmit={handleCreate} creating={creating}>
+          <Field label="Nomi" required>
+            <input
+              className="ui-input"
+              name="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={copy.placeholder}
+              required
+              autoFocus
+            />
+          </Field>
+        </InlineCreateCard>
       )}
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && items.length === 0 && (
-        <p className="content-message">{copy.empty}</p>
-      )}
-      {!loading && items.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Nomi</th>
-                <th>Yaratilgan</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="data-table__id">{item.id}</td>
-                  <td>{item.name}</td>
-                  <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="danger-button danger-button--compact"
-                      disabled={deletingId === item.id}
-                      onClick={() => handleDelete(item.id)}
-                    >
-                      {deletingId === item.id ? '...' : 'O\'chirish'}
-                    </button>
-                  </td>
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && items.length === 0 && <EmptyState>{copy.empty}</EmptyState>}
+        {!loading && items.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th className="ui-col-check">ID</th>
+                  <th>Nomi</th>
+                  <th>Yaratilgan</th>
+                  <th className="ui-col-actions" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="ui-muted">{item.id}</td>
+                    <td>
+                      <strong>{item.name}</strong>
+                    </td>
+                    <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                    <td className="ui-col-actions">
+                      <Button variant="danger" size="sm" disabled={deletingId === item.id} onClick={() => handleDelete(item.id)}>
+                        {deletingId === item.id ? '...' : "O'chirish"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Page>
   )
 }
 

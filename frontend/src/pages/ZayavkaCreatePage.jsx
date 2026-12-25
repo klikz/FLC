@@ -12,11 +12,19 @@ import {
   fetchSuppliers,
   fetchYurTypes,
 } from '../services/api'
-import { emptyCargoItem, defaultMeasurementUnitId } from '../utils/labels'
+import {
+  defaultMeasurementUnitId,
+  emptyCargoItem,
+  isFilledCargoRow,
+  isInvalidCargoRow,
+} from '../utils/labels'
 import { downloadCargoTemplate, parseCargoExcel } from '../utils/zayavkaExcel'
+import { formatCny, formatUsd } from '../utils/money'
 import ConfirmDialog from '../components/ConfirmDialog'
 import TruckCapacityMeter from '../components/TruckCapacityMeter'
 import LoadSummaryStrip from '../components/LoadSummaryStrip'
+import CargoItemsEditor from '../components/CargoItemsEditor'
+import { Banner, Button, Card, CreateSidePanel, Dropdown, Field, Fields, Page, PageHeader, Split, Steps } from '../ui'
 
 const initialForm = {
   general_name: '',
@@ -28,17 +36,8 @@ const initialForm = {
   quantity: '',
   weight: '',
   volume_m3: '',
-}
-
-function isFilledCargoRow(item) {
-  return Boolean(
-    item.name.trim() ||
-      item.model.trim() ||
-      item.quantity !== '' ||
-      item.weight !== '' ||
-      item.volume_m3 !== '' ||
-      item.batch.trim(),
-  )
+  tender_amount_usd: '',
+  tender_amount_cny: '',
 }
 
 function ZayavkaCreatePage() {
@@ -52,6 +51,8 @@ function ZayavkaCreatePage() {
   const [truckSettings, setTruckSettings] = useState({ max_weight_kg: 25000, max_volume_m3: 120 })
   const [unitsLoading, setUnitsLoading] = useState(true)
   const [excelError, setExcelError] = useState('')
+  const [showErrors, setShowErrors] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
   const [form, setForm] = useState(initialForm)
   const [cargoItems, setCargoItems] = useState([emptyCargoItem()])
   const [validationDialog, setValidationDialog] = useState({
@@ -152,6 +153,21 @@ function ZayavkaCreatePage() {
   const weightOver = cargoTotals.weight > truckSettings.max_weight_kg + 1e-6
   const volumeOver = cargoTotals.volume > truckSettings.max_volume_m3 + 1e-6
 
+  const basicsFilled = Boolean(
+    form.type.trim() &&
+      form.general_name.trim() &&
+      form.supplier_name.trim() &&
+      form.receiver_name.trim() &&
+      form.region_name.trim() &&
+      form.cargo_ready_at,
+  )
+  const filledRowCount = cargoItems.filter(isFilledCargoRow).length
+  const cargoFilled = filledRowCount > 0 && !cargoItems.some(isInvalidCargoRow)
+  const isNewName = (list, value) => {
+    const trimmed = value.trim().toLowerCase()
+    return Boolean(trimmed) && !list.some((item) => item.name.trim().toLowerCase() === trimmed)
+  }
+
   const handleFormChange = (event) => {
     const { name, value } = event.target
     if (name === 'quantity' || name === 'weight' || name === 'volume_m3') return
@@ -240,10 +256,24 @@ function ZayavkaCreatePage() {
     })
   }
 
-  const handleExcelUpload = async (event) => {
+  const handleExcelUpload = (event) => {
     const file = event.target.files?.[0]
     event.target.value = ''
+    void importExcelFile(file)
+  }
+
+  const handleExcelDrop = (event) => {
+    event.preventDefault()
+    setDragOver(false)
+    void importExcelFile(event.dataTransfer.files?.[0])
+  }
+
+  const importExcelFile = async (file) => {
     if (!file) return
+    if (!/\.xlsx?$/i.test(file.name)) {
+      setExcelError('Faqat .xlsx yoki .xls fayl yuklang')
+      return
+    }
     setExcelError('')
     try {
       if (units.length === 0) {
@@ -264,34 +294,28 @@ function ZayavkaCreatePage() {
     setForm({ ...initialForm, type: yurTypes[0]?.name || '' })
     setCargoItems([emptyCargoItem(defaultUnitId)])
     setExcelError('')
+    setShowErrors(false)
   }
 
   const handleCreate = async (event) => {
     event.preventDefault()
-    if (!form.type.trim()) return showValidationDialog('Zayavka turi tanlanmagan.')
-    if (!form.general_name.trim()) return showValidationDialog('Umumiy nomi kiritilmagan.')
-    if (!form.supplier_name.trim()) return showValidationDialog('Yetkazib beruvchi kiritilmagan.')
-    if (!form.receiver_name.trim()) return showValidationDialog('Qabul qiluvchi kiritilmagan.')
-    if (!form.region_name.trim()) return showValidationDialog('Ortilish regioni kiritilmagan.')
+    setShowErrors(true)
+    if (!form.type.trim()) return showValidationDialog('Yuk turi tanlanmagan.')
+    if (!form.general_name.trim()) return showValidationDialog('Tender ID, yuk nomi kiritilmagan.')
+    if (!form.supplier_name.trim()) return showValidationDialog("Yuk jo'natuvchi kiritilmagan.")
+    if (!form.receiver_name.trim()) return showValidationDialog('Buyurtmachi mijoz kiritilmagan.')
+    if (!form.region_name.trim()) return showValidationDialog('Yuk yuklanish manzili kiritilmagan.')
     if (!form.cargo_ready_at) return showValidationDialog('Yuk tayyor bo‘lish sanasi kiritilmagan.')
+    if (Number(form.tender_amount_usd) < 0 || Number(form.tender_amount_cny) < 0) {
+      return showValidationDialog('Tender summa manfiy bo‘lishi mumkin emas.')
+    }
 
     const filledCargoRows = cargoItems.filter(isFilledCargoRow)
     if (filledCargoRows.length === 0) {
       return showValidationDialog('Kamida bitta yuk qatori maʼlumotini kiriting.')
     }
 
-    const invalidCargoIndex = filledCargoRows.findIndex(
-      (item) =>
-        !item.name.trim() ||
-        item.quantity === '' ||
-        Number(item.quantity) <= 0 ||
-        item.weight === '' ||
-        Number(item.weight) < 0 ||
-        item.volume_m3 === '' ||
-        Number(item.volume_m3) < 0 ||
-        item.measurement_unit_id === '' ||
-        Number(item.measurement_unit_id) <= 0,
-    )
+    const invalidCargoIndex = filledCargoRows.findIndex(isInvalidCargoRow)
     if (invalidCargoIndex >= 0) {
       return showValidationDialog(
         `${invalidCargoIndex + 1}-qatorda majburiy maydonlar to‘liq emas.`,
@@ -310,7 +334,7 @@ function ZayavkaCreatePage() {
       await ensureReceiverExists(receiverName)
       const region = await ensureRegionExists(regionName)
       if (!region?.id) {
-        showValidationDialog('Ortilish regionini yaratib bo‘lmadi.')
+        showValidationDialog('Yuk yuklanish manzilini yaratib bo‘lmadi.')
         return
       }
 
@@ -321,6 +345,8 @@ function ZayavkaCreatePage() {
         receiver_name: receiverName,
         region_id: Number(region.id),
         cargo_ready_at: form.cargo_ready_at,
+        tender_amount_usd: Number(form.tender_amount_usd) || 0,
+        tender_amount_cny: Number(form.tender_amount_cny) || 0,
         quantity: Math.round(cargoTotals.quantity) || Number(form.quantity),
         weight: cargoTotals.weight,
         volume_m3: cargoTotals.volume,
@@ -341,7 +367,7 @@ function ZayavkaCreatePage() {
           })),
       })
       resetForm()
-      navigate(`/zayavka/${zayavka.id}/hujjatlar`)
+      navigate(`/zayavka/${zayavka.id}`)
     } catch {
       // toast
     } finally {
@@ -349,229 +375,224 @@ function ZayavkaCreatePage() {
     }
   }
 
-  return (
-    <section className="content-card content-card--fill zayavka-create-page">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>Zayavka yaratish</h1>
-          <p>Yangi yuk tashish zayavkasini to&apos;ldiring</p>
-        </div>
-        <button
-          type="submit"
-          form="zayavka-create-form"
-          className="primary-button zayavka-submit-button"
-          disabled={creating}
-        >
-          {creating ? 'Yaratilmoqda...' : 'Zayavkani yaratish'}
-        </button>
-      </div>
+  const newHint = (list, value) =>
+    isNewName(list, value) ? <span className="ui-field__hint--ok"> · yangi qo&apos;shiladi</span> : null
 
-      <form id="zayavka-create-form" className="zayavka-form zayavka-form--compact" onSubmit={handleCreate}>
-        <div className="create-layout">
-          <div className="zayavka-form__section">
-            <h2>Asosiy ma&apos;lumotlar</h2>
-            <div className="zayavka-form__main-grid">
-              <label>
-                Umumiy nomi
-                <input name="general_name" value={form.general_name} onChange={handleFormChange} required />
-              </label>
-              <label>
-                Yetkazib beruvchi
+  const datalistField = ({ label, name, list, listId, onEnter }) => (
+    <Field
+      label={
+        <>
+          {label}
+          {newHint(list, form[name])}
+        </>
+      }
+      required
+    >
+      <input
+        className="ui-input"
+        name={name}
+        list={listId}
+        value={form[name]}
+        onChange={handleFormChange}
+        onKeyDown={(event) => void onEnter(event)}
+        placeholder="Tanlang yoki yozing"
+        autoComplete="off"
+      />
+      <datalist id={listId}>
+        {list.map((item) => (
+          <option key={item.id} value={item.name} />
+        ))}
+      </datalist>
+    </Field>
+  )
+
+  return (
+    <Page>
+      <PageHeader
+        title="Buyurtmani yaratish"
+        subtitle="Yangi yuk tashish zayavkasi"
+        actions={
+          <Steps
+            steps={[
+              { label: 'Asosiy', done: basicsFilled },
+              { label: 'Yuklar', done: cargoFilled },
+            ]}
+          />
+        }
+      />
+
+      <form onSubmit={handleCreate}>
+        <Split
+          aside={
+            <CreateSidePanel
+              title="Xulosa"
+              warnings={[
+                {
+                  show: weightOver || volumeOver,
+                  text: "Yuk bitta mashina sig'imidan oshdi — bir nechta reysda tashiladi.",
+                },
+              ]}
+              summary={[
+                { label: 'Turi', value: form.type || '—' },
+                {
+                  label: "Yo'nalish",
+                  value: (
+                    <>
+                      {form.supplier_name.trim() || '—'} <span className="ui-arrow">→</span>{' '}
+                      {form.receiver_name.trim() || '—'}
+                    </>
+                  ),
+                },
+                { label: 'Region', value: form.region_name.trim() || '—' },
+                { label: 'Tayyor sana', value: form.cargo_ready_at || '—' },
+                {
+                  label: 'Tender',
+                  value:
+                    Number(form.tender_amount_usd) > 0 || Number(form.tender_amount_cny) > 0
+                      ? `${formatUsd(form.tender_amount_usd)} / ${formatCny(form.tender_amount_cny)}`
+                      : '—',
+                },
+                { label: 'Yuk qatorlari', value: filledRowCount },
+              ]}
+              checklist={[
+                { label: "Asosiy ma'lumotlar", done: basicsFilled },
+                { label: "Yuklar to'liq", done: cargoFilled },
+              ]}
+              submitLabel="Buyurtmani yaratish"
+              submittingLabel="Yaratilmoqda..."
+              submitVariant="success"
+              submitting={creating}
+              footer={
+                <Button variant="ghost" size="sm" block onClick={resetForm} disabled={creating}>
+                  Formani tozalash
+                </Button>
+              }
+            >
+              <LoadSummaryStrip quantity={cargoTotals.quantity} weightKg={cargoTotals.weight} volumeM3={cargoTotals.volume} />
+              <TruckCapacityMeter
+                maxWeightKg={truckSettings.max_weight_kg}
+                maxVolumeM3={truckSettings.max_volume_m3}
+                usedWeightKg={cargoTotals.weight}
+                usedVolumeM3={cargoTotals.volume}
+                weightOver={weightOver}
+                volumeOver={volumeOver}
+              />
+            </CreateSidePanel>
+          }
+        >
+          <Card title="Asosiy ma'lumotlar" icon="📝">
+            <Fields>
+              <Field label="Tender ID, yuk nomi" required>
                 <input
-                  name="supplier_name"
-                  list="suppliers-list"
-                  value={form.supplier_name}
+                  className="ui-input"
+                  name="general_name"
+                  value={form.general_name}
                   onChange={handleFormChange}
-                  onKeyDown={(event) => void handleSupplierEnter(event)}
-                  required
+                  placeholder="Masalan: Qurilish materiallari"
                 />
-                <datalist id="suppliers-list">
-                  {suppliers.map((item) => (
-                    <option key={item.id} value={item.name} />
-                  ))}
-                </datalist>
-              </label>
-              <label>
-                Qabul qiluvchi
-                <input
-                  name="receiver_name"
-                  list="receivers-list"
-                  value={form.receiver_name}
-                  onChange={handleFormChange}
-                  onKeyDown={(event) => void handleReceiverEnter(event)}
-                  required
+              </Field>
+              <Field label="Yuk turi" required group>
+                <Dropdown
+                  ariaLabel="Yuk turi"
+                  items={yurTypes.map((item) => ({ id: item.name, name: item.name }))}
+                  value={form.type}
+                  onChange={(value) => setForm((current) => ({ ...current, type: value }))}
+                  placeholder={unitsLoading ? 'Yuklanmoqda...' : 'Turini tanlang'}
                 />
-                <datalist id="receivers-list">
-                  {receivers.map((item) => (
-                    <option key={item.id} value={item.name} />
-                  ))}
-                </datalist>
-              </label>
-              <label>
-                Ortilish regioni
+              </Field>
+              {datalistField({
+                label: "Yuk jo'natuvchi",
+                name: 'supplier_name',
+                list: suppliers,
+                listId: 'suppliers-list',
+                onEnter: handleSupplierEnter,
+              })}
+              {datalistField({
+                label: 'Buyurtmachi mijoz',
+                name: 'receiver_name',
+                list: receivers,
+                listId: 'receivers-list',
+                onEnter: handleReceiverEnter,
+              })}
+              {datalistField({
+                label: 'Yuk yuklanish manzili',
+                name: 'region_name',
+                list: regions,
+                listId: 'regions-list',
+                onEnter: handleRegionEnter,
+              })}
+              <Field label="Yuk tayyor bo'lish sanasi" required>
                 <input
-                  name="region_name"
-                  list="regions-list"
-                  value={form.region_name}
-                  onChange={handleFormChange}
-                  onKeyDown={(event) => void handleRegionEnter(event)}
-                  required
-                />
-                <datalist id="regions-list">
-                  {regions.map((item) => (
-                    <option key={item.id} value={item.name} />
-                  ))}
-                </datalist>
-              </label>
-              <label>
-                Turi
-                <select name="type" value={form.type} onChange={handleFormChange} required>
-                  <option value="" disabled>
-                    Tanlang
-                  </option>
-                  {yurTypes.map((option) => (
-                    <option key={option.id} value={option.name}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Yuk tayyor bo&apos;lish sanasi
-                <input
+                  className="ui-input"
                   name="cargo_ready_at"
                   type="date"
                   value={form.cargo_ready_at}
                   onChange={handleFormChange}
-                  required
                 />
-              </label>
-            </div>
-          </div>
+              </Field>
+              <Field label="Tender summa (USD)" hint="Ixtiyoriy">
+                <input
+                  className="ui-input"
+                  name="tender_amount_usd"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.tender_amount_usd}
+                  onChange={handleFormChange}
+                  placeholder="0"
+                />
+              </Field>
+              <Field label="Tender summa (CNY)" hint="Ixtiyoriy">
+                <input
+                  className="ui-input"
+                  name="tender_amount_cny"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.tender_amount_cny}
+                  onChange={handleFormChange}
+                  placeholder="0"
+                />
+              </Field>
+            </Fields>
+          </Card>
 
-          <aside className="zayavka-form__section create-summary-panel">
-            <h2>Umumiy ko&apos;rsatkichlar</h2>
-            <LoadSummaryStrip
-              quantity={cargoTotals.quantity}
-              weightKg={cargoTotals.weight}
-              volumeM3={cargoTotals.volume}
+          <Card
+            title="Yuklar"
+            icon="📦"
+            count={filledRowCount}
+            className={dragOver ? 'is-dragover' : undefined}
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragOver(true)
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={handleExcelDrop}
+            actions={
+              <>
+                <span className="ui-muted ui-text-sm">Excel faylni shu yerga tashlash mumkin</span>
+                <Button variant="secondary" size="sm" onClick={() => excelInputRef.current?.click()}>
+                  ⬆ Import XLSX
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void downloadCargoTemplate(units)}>
+                  Shablon
+                </Button>
+                <input ref={excelInputRef} type="file" accept=".xlsx,.xls" onChange={handleExcelUpload} hidden />
+              </>
+            }
+          >
+            {excelError && <Banner tone="danger">{excelError}</Banner>}
+            <CargoItemsEditor
+              rows={cargoItems}
+              units={units}
+              unitsLoading={unitsLoading}
+              showErrors={showErrors}
+              onChange={handleCargoChange}
+              onAdd={addCargoRow}
+              onRemove={removeCargoRow}
             />
-            <TruckCapacityMeter
-              maxWeightKg={truckSettings.max_weight_kg}
-              maxVolumeM3={truckSettings.max_volume_m3}
-              usedWeightKg={cargoTotals.weight}
-              usedVolumeM3={cargoTotals.volume}
-              weightOver={weightOver}
-              volumeOver={volumeOver}
-            />
-          </aside>
-        </div>
-
-        <div className="zayavka-form__section">
-          <div className="zayavka-form__section-header">
-            <h2>Ortiladigan yuk haqida ma&apos;lumotlar</h2>
-            <div className="excel-import-panel__actions">
-              <button type="button" className="secondary-button" onClick={() => excelInputRef.current?.click()}>
-                Import XLSX
-              </button>
-              <button type="button" className="secondary-button" onClick={() => void downloadCargoTemplate(units)}>
-                Shablon
-              </button>
-              <input
-                ref={excelInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleExcelUpload}
-                hidden
-              />
-            </div>
-          </div>
-          {excelError && <p className="content-error">{excelError}</p>}
-          <div className="cargo-items-table-wrap">
-            <table className="data-table cargo-items-table cargo-items-table--compact">
-              <thead>
-                <tr>
-                  <th>Nomi</th>
-                  <th>Model</th>
-                  <th>Soni</th>
-                  <th>Og&apos;irligi (kg)</th>
-                  <th>Hajmi (m³)</th>
-                  <th>O&apos;lchov birligi</th>
-                  <th>Batch</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {cargoItems.map((item, index) => (
-                  <tr key={`cargo-${index}`}>
-                    <td>
-                      <input value={item.name} onChange={(e) => handleCargoChange(index, 'name', e.target.value)} />
-                    </td>
-                    <td>
-                      <input value={item.model} onChange={(e) => handleCargoChange(index, 'model', e.target.value)} />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={item.quantity}
-                        onChange={(e) => handleCargoChange(index, 'quantity', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={item.weight}
-                        onChange={(e) => handleCargoChange(index, 'weight', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.0001"
-                        value={item.volume_m3}
-                        onChange={(e) => handleCargoChange(index, 'volume_m3', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <select
-                        value={item.measurement_unit_id}
-                        onChange={(e) => handleCargoChange(index, 'measurement_unit_id', e.target.value)}
-                        disabled={unitsLoading}
-                      >
-                        <option value="">Tanlang</option>
-                        {units.map((unit) => (
-                          <option key={unit.id} value={unit.id}>
-                            {unit.name} ({unit.short_name})
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <input value={item.batch} onChange={(e) => handleCargoChange(index, 'batch', e.target.value)} />
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="danger-button danger-button--compact"
-                        onClick={() => removeCargoRow(index)}
-                      >
-                        O&apos;chirish
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <button type="button" className="secondary-button cargo-add-row-button" onClick={addCargoRow}>
-              Qator qo&apos;shish
-            </button>
-          </div>
-        </div>
+          </Card>
+        </Split>
       </form>
 
       <ConfirmDialog
@@ -579,11 +600,11 @@ function ZayavkaCreatePage() {
         title={validationDialog.title}
         description={validationDialog.description}
         confirmLabel="Tushundim"
-        cancelLabel="Yopish"
+        cancelLabel=""
         onConfirm={() => setValidationDialog((current) => ({ ...current, open: false }))}
         onCancel={() => setValidationDialog((current) => ({ ...current, open: false }))}
       />
-    </section>
+    </Page>
   )
 }
 

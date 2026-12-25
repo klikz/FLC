@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import './App.css'
+import './styles/ui.css'
 import AppLayout from './components/AppLayout'
 import { AuthProvider } from './contexts/AuthContext'
 import { ToastProvider } from './contexts/ToastContext'
@@ -14,7 +14,6 @@ const UserDetailPage = lazy(() => import('./pages/UserDetailPage'))
 const ZayavkaCreatePage = lazy(() => import('./pages/ZayavkaCreatePage'))
 const ZayavkaDetailPage = lazy(() => import('./pages/ZayavkaDetailPage'))
 const ZayavkaCargoDetailPage = lazy(() => import('./pages/ZayavkaCargoDetailPage'))
-const ZayavkaDocumentsPage = lazy(() => import('./pages/ZayavkaDocumentsPage'))
 const ZayavkaListPage = lazy(() => import('./pages/ZayavkaListPage'))
 const ZayavkaAlertsPage = lazy(() => import('./pages/ZayavkaAlertsPage'))
 const MeasurementUnitsPage = lazy(() => import('./pages/MeasurementUnitsPage'))
@@ -39,9 +38,14 @@ const BalansItemDetailPage = lazy(() => import('./pages/BalansItemDetailPage'))
 const ChiqimCreatePage = lazy(() => import('./pages/ChiqimCreatePage'))
 const TransferToIchkiPage = lazy(() => import('./pages/TransferToIchkiPage'))
 const ChinaTransitPage = lazy(() => import('./pages/ChinaTransitPage'))
+const GpsTestPage = lazy(() => import('./pages/GpsTestPage'))
 const IchkiKirimPage = lazy(() => import('./pages/IchkiKirimPage'))
 const TransferDetailPage = lazy(() => import('./pages/TransferDetailPage'))
 const AgentReportPage = lazy(() => import('./pages/AgentReportPage'))
+const TrucksPage = lazy(() => import('./pages/TrucksPage'))
+const TruckReportPage = lazy(() => import('./pages/TruckReportPage'))
+const ZayavkaReportPage = lazy(() => import('./pages/ZayavkaReportPage'))
+const ZayavkaReportDetailPage = lazy(() => import('./pages/ZayavkaReportDetailPage'))
 const MoliyaKirimPage = lazy(() => import('./pages/MoliyaKirimPage'))
 const MoliyaChiqimPage = lazy(() => import('./pages/MoliyaChiqimPage'))
 const MoliyaOmborPage = lazy(() => import('./pages/MoliyaOmborPage'))
@@ -54,7 +58,7 @@ function App() {
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
-          <Suspense fallback={<p className="content-message">Yuklanmoqda...</p>}>
+          <Suspense fallback={<div className="ui-page-loading">Yuklanmoqda...</div>}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<ProtectedRoute />}>
@@ -69,7 +73,6 @@ function App() {
                 <Route path="/zayavka/alerts" element={<ZayavkaAlertsPage />} />
                 <Route path="/zayavka/:id" element={<ZayavkaDetailPage />} />
                 <Route path="/zayavka/:id/cargo/:cargoItemId" element={<ZayavkaCargoDetailPage />} />
-                <Route path="/zayavka/:id/hujjatlar" element={<ZayavkaDocumentsPage />} />
                 <Route path="/tools/olchov-birliklari" element={<MeasurementUnitsPage />} />
                 <Route path="/tools/yur-turlari" element={<YurTypesPage />} />
                 <Route path="/tools/yetkazib-beruvchi" element={<SuppliersPage />} />
@@ -79,14 +82,20 @@ function App() {
                 <Route path="/tools/ichki-omborlar" element={<WarehousesPage warehouseType="ichki" />} />
                 <Route path="/tools/omborlar" element={<Navigate to="/tools/tashqi-omborlar" replace />} />
                 <Route path="/tools/agentlar" element={<AgentsPage />} />
+                <Route path="/tools/furalar" element={<TrucksPage />} />
                 <Route path="/tools/regionlar" element={<RegionsPage />} />
                 <Route path="/tools/xitoy-yuk-mashinasi" element={<ChinaTruckSettingsPage />} />
                 <Route path="/tools/uzb-yuk-mashinasi" element={<UzbekistanTruckSettingsPage />} />
                 <Route path="/tools/usd-kurs" element={<UsdCurrencyPage />} />
+                <Route path="/gps/test" element={<GpsTestPage />} />
                 <Route path="/tracking/yaratish" element={<TrackingCreatePage />} />
                 <Route path="/tracking/royhat" element={<TrackingListPage />} />
                 <Route path="/tracking/:id" element={<TrackingDetailPage />} />
+                <Route path="/tracking/:id/tahrir" element={<TrackingCreatePage />} />
                 <Route path="/hisobot/agentlar" element={<AgentReportPage />} />
+                <Route path="/hisobot/furalar" element={<TruckReportPage />} />
+                <Route path="/hisobot/zayavkalar" element={<ZayavkaReportPage />} />
+                <Route path="/hisobot/zayavkalar/:id" element={<ZayavkaReportDetailPage />} />
                 <Route path="/moliya" element={<Navigate to="/moliya/kirim" replace />} />
                 <Route path="/moliya/kirim" element={<MoliyaKirimPage />} />
                 <Route path="/moliya/chiqim" element={<MoliyaChiqimPage />} />

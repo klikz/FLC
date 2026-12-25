@@ -64,7 +64,7 @@ func (r *Repo) ListCargoUnitCosts(ctx context.Context, agentID, cargoItemID, tra
 		`SELECT c.id,
 		        c.cargo_item_id,
 		        COALESCE(ci.name, ''),
-		        c.agent_id,
+		        COALESCE(c.agent_id, 0),
 		        COALESCE(a.name, ''),
 		        COALESCE(c.tracking_id, 0),
 		        COALESCE(c.warehouse_transfer_id, 0),

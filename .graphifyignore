@@ -1,0 +1,6 @@
+backend/uploads/
+backend/config/config.toml
+backend/api.exe
+Logo/
+frontend/public/
+frontend/src/assets/

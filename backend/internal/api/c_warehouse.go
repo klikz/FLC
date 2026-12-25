@@ -183,6 +183,8 @@ func (s *ServerModel) AcceptWarehouseKirim(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "cargo already accepted or not found at warehouse"})
 		case store.ErrInvalidKirimQuantities:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid kirim quantities"})
+		case store.ErrKirimCommentRequired:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "kirim comment required"})
 		case store.ErrInvalidExceptionCode:
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid exception code"})
 		case store.ErrInvalidExceptionAmount:
@@ -350,20 +352,32 @@ func (s *ServerModel) DispatchWarehouseChiqim(c *gin.Context) {
 	}
 
 	var request models.AcceptWarehouseChiqimRequest
-	if err := c.ShouldBindJSON(&request); err != nil || request.BalanceItemID <= 0 {
+	if err := c.ShouldBindJSON(&request); err != nil || len(request.NormalizedLines()) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
+	}
+
+	// Fura tanlangan bo'lsa nomer/haydovchi ma'lumotnomadan olinadi.
+	if request.TruckID > 0 {
+		truck, ok := s.requireTruck(c, request.TruckID)
+		if !ok {
+			return
+		}
+		request.CarNumber = truck.PlateNumber
+		request.DriverName = truck.DriverName
+		request.DriverPhone = truck.DriverPhone
 	}
 
 	userID, _ := c.Get("user_id")
 	dispatchedBy, _ := userID.(int64)
 
-	if err := s.Store.Repo().DispatchWarehouseChiqim(
+	gdnID, err := s.Store.Repo().DispatchWarehouseChiqim(
 		c.Request.Context(),
 		warehouseID,
 		request,
 		dispatchedBy,
-	); err != nil {
+	)
+	if err != nil {
 		switch err {
 		case sql.ErrNoRows:
 			c.JSON(http.StatusNotFound, gin.H{"error": "balance item not found"})
@@ -371,6 +385,12 @@ func (s *ServerModel) DispatchWarehouseChiqim(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid chiqim quantity"})
 		case store.ErrBalanceNotAvailable:
 			c.JSON(http.StatusConflict, gin.H{"error": "balance item not available"})
+		case store.ErrChiqimReceiverRequired:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "chiqim receiver required"})
+		case store.ErrChiqimReceiverNotFound:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "chiqim receiver not found"})
+		case store.ErrChiqimTransportRequired:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "chiqim transport required"})
 		default:
 			s.abortDB(c, err)
 		}
@@ -385,6 +405,7 @@ func (s *ServerModel) DispatchWarehouseChiqim(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":   "cargo dispatched",
+		"gdn_id":    gdnID,
 		"warehouse": warehouse,
 	})
 }

@@ -7,15 +7,17 @@ const (
 	CashKindReceiverIn           = "receiver_in"
 	CashKindReceiverAdvanceIn    = "receiver_advance_in"
 	CashKindReceiverTrackingIn   = "receiver_tracking_in"
-	CashKindAgentAdvanceGrant    = "agent_advance_grant" // legacy only
+	CashKindAgentAdvanceGrant    = "agent_advance_grant"
 	CashKindAgentPaymentOut      = "agent_payment_out"
-	CashKindAgentAdvanceApply    = "agent_advance_apply" // legacy only
+	CashKindAgentAdvanceApply    = "agent_advance_apply"
 	CashKindReceiverAdvanceApply = "receiver_advance_apply"
 	CashKindWarehousePaymentOut  = "warehouse_payment_out"
 	CashKindReceiverCrossSettle  = "receiver_cross_settle"
 
 	CashSettleSideAgent     = "agent"
 	CashSettleSideWarehouse = "warehouse"
+
+	CashLimitSideAgentAdvance = "agent_advance"
 )
 
 type CashMovement struct {
@@ -39,6 +41,10 @@ type CashMovement struct {
 	AgentLedgerEntryID     int64   `json:"agent_ledger_entry_id,omitempty"`
 	WarehouseLedgerEntryID int64   `json:"warehouse_ledger_entry_id,omitempty"`
 	ParentMovementID       int64   `json:"parent_movement_id,omitempty"`
+	ParentKind             string  `json:"parent_kind,omitempty"`
+	ParentAgentName        string  `json:"parent_agent_name,omitempty"`
+	SettledReceivers       string  `json:"settled_receivers,omitempty"`
+	SettleSide             string  `json:"settle_side,omitempty"`
 	Comment                string  `json:"comment,omitempty"`
 	CreatedBy              int64   `json:"created_by,omitempty"`
 	CreatedByUsername      string  `json:"created_by_username,omitempty"`
@@ -64,6 +70,20 @@ type CreateCashMovementRequest struct {
 	WarehouseTransferID int64   `json:"warehouse_transfer_id"`
 	Comment             string  `json:"comment"`
 	SettleSide          string  `json:"settle_side"`
+	IdempotencyKey      string  `json:"idempotency_key"`
+}
+
+// ReceiverPayRequest: kompaniya mijoz balansidan agent va/yoki omborga to'laydi.
+type ReceiverPayRequest struct {
+	ReceiverID          int64   `json:"receiver_id"`
+	TrackingID          int64   `json:"tracking_id"`
+	WarehouseTransferID int64   `json:"warehouse_transfer_id"`
+	AgentUSD            float64 `json:"agent_usd"`
+	AgentCNY            float64 `json:"agent_cny"`
+	WarehouseUSD        float64 `json:"warehouse_usd"`
+	WarehouseCNY        float64 `json:"warehouse_cny"`
+	Comment             string  `json:"comment"`
+	IdempotencyKey      string  `json:"idempotency_key"`
 }
 
 type PartyAdvanceBalance struct {
@@ -130,20 +150,37 @@ type CashPayableItem struct {
 	WarehouseName            string              `json:"warehouse_name,omitempty"`
 	WarehouseRemainingUSD    float64             `json:"warehouse_remaining_usd,omitempty"`
 	WarehouseRemainingCNY    float64             `json:"warehouse_remaining_cny,omitempty"`
+	ReceiverAgentOwedUSD     float64             `json:"receiver_agent_owed_usd,omitempty"`
+	ReceiverAgentOwedCNY     float64             `json:"receiver_agent_owed_cny,omitempty"`
+	ReceiverWarehouseOwedUSD float64             `json:"receiver_warehouse_owed_usd,omitempty"`
+	ReceiverWarehouseOwedCNY float64             `json:"receiver_warehouse_owed_cny,omitempty"`
 	Clients                  []CashPayableClient `json:"clients,omitempty"`
 }
 
+// CashReceiverParty: mijoz hisobi (USD va CNY alohida).
+// Balance = net (kirim − mijoz nomidan to'langan); Advance = max(0, net); Debt = max(0, −net);
+// Unpaid = agent + ombor ulushidan hali to'lanmagani; Final = net − Unpaid.
 type CashReceiverParty struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	AdvanceUSD float64 `json:"advance_usd"`
-	AdvanceCNY float64 `json:"advance_cny"`
-	UnpaidUSD  float64 `json:"unpaid_usd"`
-	UnpaidCNY  float64 `json:"unpaid_cny"`
-	DebtUSD    float64 `json:"debt_usd"`
-	DebtCNY    float64 `json:"debt_cny"`
-	BalanceUSD float64 `json:"balance_usd"`
-	BalanceCNY float64 `json:"balance_cny"`
+	ID                 int64   `json:"id"`
+	Name               string  `json:"name"`
+	DepositedUSD       float64 `json:"deposited_usd"`
+	DepositedCNY       float64 `json:"deposited_cny"`
+	SpentUSD           float64 `json:"spent_usd"`
+	SpentCNY           float64 `json:"spent_cny"`
+	AdvanceUSD         float64 `json:"advance_usd"`
+	AdvanceCNY         float64 `json:"advance_cny"`
+	DebtUSD            float64 `json:"debt_usd"`
+	DebtCNY            float64 `json:"debt_cny"`
+	BalanceUSD         float64 `json:"balance_usd"`
+	BalanceCNY         float64 `json:"balance_cny"`
+	UnpaidUSD          float64 `json:"unpaid_usd"`
+	UnpaidCNY          float64 `json:"unpaid_cny"`
+	UnpaidAgentUSD     float64 `json:"unpaid_agent_usd"`
+	UnpaidAgentCNY     float64 `json:"unpaid_agent_cny"`
+	UnpaidWarehouseUSD float64 `json:"unpaid_warehouse_usd"`
+	UnpaidWarehouseCNY float64 `json:"unpaid_warehouse_cny"`
+	FinalUSD           float64 `json:"final_usd"`
+	FinalCNY           float64 `json:"final_cny"`
 }
 
 type CashPayableResponse struct {
@@ -156,6 +193,16 @@ type CashPayableResponse struct {
 	DebtCNY                  float64             `json:"debt_cny"`
 	UnpaidTotalUSD           float64             `json:"unpaid_total_usd"`
 	UnpaidTotalCNY           float64             `json:"unpaid_total_cny"`
+	DepositedUSD             float64             `json:"deposited_usd"`
+	DepositedCNY             float64             `json:"deposited_cny"`
+	SpentUSD                 float64             `json:"spent_usd"`
+	SpentCNY                 float64             `json:"spent_cny"`
+	UnpaidAgentUSD           float64             `json:"unpaid_agent_usd"`
+	UnpaidAgentCNY           float64             `json:"unpaid_agent_cny"`
+	UnpaidWarehouseUSD       float64             `json:"unpaid_warehouse_usd"`
+	UnpaidWarehouseCNY       float64             `json:"unpaid_warehouse_cny"`
+	FinalUSD                 float64             `json:"final_usd"`
+	FinalCNY                 float64             `json:"final_cny"`
 	AgentAdvanceAvailableUSD float64             `json:"agent_advance_available_usd,omitempty"`
 	AgentAdvanceAvailableCNY float64             `json:"agent_advance_available_cny,omitempty"`
 	Parties                  []CashReceiverParty `json:"parties,omitempty"`
@@ -174,6 +221,8 @@ type CashPayableDetailResponse struct {
 	Item                   CashPayableItem        `json:"item"`
 	AgentID                int64                  `json:"agent_id"`
 	AgentName              string                 `json:"agent_name"`
+	AgentAdvanceUSD        float64                `json:"agent_advance_usd"`
+	AgentAdvanceCNY        float64                `json:"agent_advance_cny"`
 	WarehouseID            int64                  `json:"warehouse_id,omitempty"`
 	WarehouseName          string                 `json:"warehouse_name,omitempty"`
 	CarNumber              string                 `json:"car_number,omitempty"`

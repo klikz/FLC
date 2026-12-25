@@ -9,7 +9,7 @@ function Modal({
   closeDisabled = false,
   className = '',
   showCloseButton = true,
-  showTitle = false,
+  size = 'wide',
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
@@ -84,33 +84,30 @@ function Modal({
 
   return createPortal(
     <div
-      className="zayavka-preview-modal"
+      className="ui-dialog-overlay"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !closeDisabled) onClose()
       }}
     >
       <div
         ref={dialogRef}
-        className={`zayavka-preview-modal__content ${className}`.trim()}
+        className={`ui-dialog ui-dialog--${size} ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <h2 id={titleId} className={showTitle ? 'zayavka-preview-modal__title' : 'visually-hidden'}>
-          {title}
-        </h2>
-        {showCloseButton && (
-          <button
-            type="button"
-            className="zayavka-preview-modal__close"
-            onClick={onClose}
-            disabled={closeDisabled}
-          >
-            Yopish
-          </button>
-        )}
-        {children}
+        <div className="ui-dialog__head">
+          <h2 id={titleId} className="ui-dialog__title">
+            {title}
+          </h2>
+          {showCloseButton && (
+            <button type="button" className="ui-dialog__close" onClick={onClose} disabled={closeDisabled} aria-label="Yopish">
+              ×
+            </button>
+          )}
+        </div>
+        <div className="ui-dialog__body">{children}</div>
       </div>
     </div>,
     document.body,

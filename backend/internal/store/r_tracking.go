@@ -38,7 +38,7 @@ func (r *Repo) ListTrackings(ctx context.Context) ([]models.Tracking, error) {
 		        t.car_number, COALESCE(a.name, ''),
 		        t.loading_date, t.expected_arrival_date,
 		        t.amount_usd, t.extra_costs_usd, t.usd_cny_rate, t.amount_cny, t.extra_costs_cny,
-		        COALESCE(t.warehouse_id, 0), COALESCE(t.agent_id, 0),
+		        COALESCE(t.warehouse_id, 0), COALESCE(t.agent_id, 0), t.gps_device,
 		        COALESCE(t.created_by, 0), t.created_at
 		 FROM trackings t
 		 LEFT JOIN zayavkas z ON z.id = t.zayavka_id
@@ -92,6 +92,7 @@ func (r *Repo) ListTrackings(ctx context.Context) ([]models.Tracking, error) {
 			&item.ExtraCostsCNY,
 			&item.WarehouseID,
 			&item.AgentID,
+			&item.GPSDevice,
 			&item.CreatedBy,
 			&createdAt,
 		); err != nil {
@@ -119,7 +120,7 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 		        t.loading_date, t.expected_arrival_date, t.car_number,
 		        t.amount_usd, t.extra_costs_usd, t.usd_cny_rate, t.amount_cny, t.extra_costs_cny,
 		        COALESCE(t.agent_amount_usd, 0), COALESCE(t.agent_amount_cny, 0),
-		        COALESCE(t.created_by, 0), t.created_at,
+		        COALESCE(t.created_by, 0), t.created_at, t.gps_device,
 		        EXISTS (
 		            SELECT 1
 		            FROM warehouse_exceptions e
@@ -166,6 +167,7 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 		&item.AgentAmountCNY,
 		&item.CreatedBy,
 		&createdAt,
+		&item.GPSDevice,
 		&item.HasOpenException,
 		&item.OpenExceptionCount,
 		&item.ResolvedExceptionCount,
@@ -181,6 +183,14 @@ func (r *Repo) GetTrackingByID(ctx context.Context, id int64) (models.Tracking, 
 		return item, lockErr
 	}
 	item.ExtraCostsLocked = locked
+	// Tahrirlash formasi uchun fura.
+	if err := r.store.db.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(truck_id, 0), COALESCE(driver_name, '') FROM trackings WHERE id = $1`,
+		id,
+	).Scan(&item.TruckID, &item.DriverName); err != nil {
+		return item, err
+	}
 	return item, nil
 }
 
@@ -330,7 +340,8 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 	if err != nil {
 		return models.Tracking{}, err
 	}
-	omborCur, amountUSD, amountCNY, err := moneyAmounts(request.AmountUSD, request.AmountCNY)
+	// Ombor to'lovi tracking'dan olib tashlangan: yangi tracking ombor balansiga yozilmaydi.
+	omborCur, amountUSD, amountCNY, err := moneyAmounts(0, 0)
 	if err != nil {
 		return models.Tracking{}, err
 	}
@@ -477,8 +488,9 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		`INSERT INTO trackings (
 			zayavka_id, warehouse_id, agent_id, loading_date, expected_arrival_date,
 			car_number, amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny,
-			currency, agent_amount_usd, agent_amount_cny, agent_currency, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			currency, agent_amount_usd, agent_amount_cny, agent_currency, created_by,
+			truck_id, driver_name, driver_phone, gps_device
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULLIF($17, 0), $18, $19, $20)
 		RETURNING id, COALESCE(zayavka_id, 0), loading_date, expected_arrival_date, car_number,
 			amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny,
 			COALESCE(created_by, 0), created_at`,
@@ -498,6 +510,10 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		agentAmountCNY,
 		agentCur,
 		createdBy,
+		request.TruckID,
+		strings.TrimSpace(request.DriverName),
+		strings.TrimSpace(request.DriverPhone),
+		strings.TrimSpace(request.GPSDevice),
 	).Scan(
 		&tracking.ID,
 		&tracking.ZayavkaID,
@@ -520,6 +536,7 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 	tracking.CreatedAt = createdAt.Format(time.RFC3339)
 	tracking.WarehouseID = request.WarehouseID
 	tracking.AgentID = request.AgentID
+	tracking.GPSDevice = strings.TrimSpace(request.GPSDevice)
 
 	for _, line := range uniqueLines {
 		plannedQuantity := plannedQuantities[line.CargoItemID]
@@ -569,6 +586,10 @@ func (r *Repo) CreateTracking(ctx context.Context, request models.CreateTracking
 		if err := r.recalculateZayavkaWorkflowStatusTx(ctx, tx, zayavkaID); err != nil {
 			return models.Tracking{}, err
 		}
+	}
+
+	if err := startGpsAssignmentTx(ctx, tx, tracking.GPSDevice, models.TruckTripKindTracking, tracking.ID); err != nil {
+		return models.Tracking{}, err
 	}
 
 	if tracking.ZayavkaID > 0 {

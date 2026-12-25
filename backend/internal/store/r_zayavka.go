@@ -88,8 +88,8 @@ func (r *Repo) CreateZayavka(ctx context.Context, request models.CreateZayavkaRe
 			volume_length, volume_width, volume_height, volume_m3,
 			cargo_ready_at,
 			supplier_id, receiver_id, region_id,
-			created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			created_by, tender_amount_usd, tender_amount_cny
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING id, general_name, type, quantity, weight,
 			volume_length, volume_width, volume_height, volume_m3,
 			cargo_ready_at,
@@ -108,6 +108,8 @@ func (r *Repo) CreateZayavka(ctx context.Context, request models.CreateZayavkaRe
 		receiverID,
 		request.RegionID,
 		createdBy,
+		roundMoney(request.TenderAmountUSD),
+		roundMoney(request.TenderAmountCNY),
 	).Scan(
 		&zayavka.ID,
 		&zayavka.GeneralName,
@@ -272,12 +274,14 @@ func (r *Repo) UpdateZayavka(ctx context.Context, id int64, request models.Creat
 		`UPDATE zayavkas SET
 			general_name = $2, type = $3, quantity = $4, weight = $5,
 			volume_length = $6, volume_width = $7, volume_height = $8, volume_m3 = $9,
-			cargo_ready_at = $10, supplier_id = $11, receiver_id = $12, region_id = $13
+			cargo_ready_at = $10, supplier_id = $11, receiver_id = $12, region_id = $13,
+			tender_amount_usd = $14, tender_amount_cny = $15
 		 WHERE id = $1`,
 		id,
 		request.GeneralName, request.Type, request.Quantity, request.Weight,
 		request.VolumeLength, request.VolumeWidth, request.VolumeHeight, volumeM3,
 		cargoReadyAt, supplierID, receiverID, request.RegionID,
+		roundMoney(request.TenderAmountUSD), roundMoney(request.TenderAmountCNY),
 	); err != nil {
 		return models.Zayavka{}, err
 	}
@@ -702,7 +706,8 @@ func (r *Repo) GetZayavkaByID(ctx context.Context, id int64) (models.Zayavka, er
 		            )
 		            ELSE NULL
 		        END,
-		        z.active, z.created_by, z.created_at
+		        z.active, z.created_by, z.created_at,
+		        z.tender_amount_usd, z.tender_amount_cny
 		 FROM zayavkas z
 		 LEFT JOIN suppliers s ON s.id = z.supplier_id
 		 LEFT JOIN receivers rcv ON rcv.id = z.receiver_id
@@ -742,6 +747,8 @@ func (r *Repo) GetZayavkaByID(ctx context.Context, id int64) (models.Zayavka, er
 		&item.Active,
 		&item.CreatedBy,
 		&createdAt,
+		&item.TenderAmountUSD,
+		&item.TenderAmountCNY,
 	)
 	if err != nil {
 		return item, err
@@ -1433,6 +1440,26 @@ func (r *Repo) recalculateZayavkaWorkflowStatusTx(ctx context.Context, tx *sql.T
 		return err
 	}
 
+	// Bir yukdagi ortiqcha qabul boshqa yukning kamomadini yopib yubormasligi uchun
+	// har bir yuk rejasi bilan cheklanadi.
+	var cappedTashqiQuantity float64
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(SUM(LEAST(accepted_quantity, quantity)), 0)
+		 FROM (
+		     SELECT c.quantity, SUM(k.accepted_quantity) AS accepted_quantity
+		     FROM warehouse_kirim_items k
+		     JOIN zayavka_cargo_items c ON c.id = k.cargo_item_id
+		     JOIN warehouses w ON w.id = k.warehouse_id
+		     WHERE c.zayavka_id = $1
+		       AND w.warehouse_type = 'tashqi'
+		     GROUP BY c.id, c.quantity
+		 ) per_item`,
+		zayavkaID,
+	).Scan(&cappedTashqiQuantity); err != nil {
+		return err
+	}
+
 	var resolvedTashqiExceptionQuantity float64
 	if err := tx.QueryRowContext(
 		ctx,
@@ -1495,7 +1522,7 @@ func (r *Repo) recalculateZayavkaWorkflowStatusTx(ctx context.Context, tx *sql.T
 
 	movedTowardIchki := acceptedIchkiQuantity + inTransitQuantity
 	// Yopilgan muammo miqdori ham hisobga olinadi: qabul + muammo = reja → to'liq omborda
-	accountedTashqiQuantity := acceptedTashqiQuantity + resolvedTashqiExceptionQuantity
+	accountedTashqiQuantity := cappedTashqiQuantity + resolvedTashqiExceptionQuantity
 
 	fullyAtIchki := acceptedIchkiQuantity > eps && inTransitQuantity <= eps && ((acceptedTashqiQuantity > eps && acceptedIchkiQuantity+eps >= acceptedTashqiQuantity) ||
 		acceptedIchkiQuantity+eps >= plannedQuantity)

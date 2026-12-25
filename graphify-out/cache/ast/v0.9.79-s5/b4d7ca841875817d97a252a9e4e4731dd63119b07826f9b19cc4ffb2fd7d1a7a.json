@@ -1,0 +1,1 @@
+{"nodes": [{"id": "$graphify-root$_backend_migrations_045_zayavka_cargo_detail_route_sql", "label": "045_zayavka_cargo_detail_route.sql", "file_type": "code", "source_file": "backend/migrations/045_zayavka_cargo_detail_route.sql", "source_location": null}], "edges": []}

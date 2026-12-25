@@ -40,10 +40,16 @@
   'invalid cargo selection': 'Yuk pozitsiyalari noto\'g\'ri tanlangan',
   'no shipped cargo': 'Kamida bitta yuk uchun ortilgan miqdor kiriting',
   'invalid kirim quantities': 'Kirim miqdorlari noto\'g\'ri',
+  'kirim comment required': 'Kelgan son kutilgandan farq qilsa, izoh yozish shart',
   'invalid exception code': 'Muammo kodi noto\'g\'ri',
   'kirim already complete': 'Bu yuk bo\'yicha kirim allaqachon yakunlangan',
   'exception not found': 'Muammo topilmadi',
   'balance item not found': 'Balans yuk topilmadi',
+  'balance item not available': 'Bu yuk chiqarish uchun mavjud emas',
+  'invalid chiqim quantity': "Chiqim miqdori noto'g'ri",
+  'chiqim receiver required': 'Mijozni tanlang',
+  'chiqim receiver not found': 'Mijoz topilmadi',
+  'chiqim transport required': 'Mashina raqamini kiriting',
   'invalid exception status': 'Muammo statusi noto\'g\'ri',
   'cargo has open exception': 'Yukda ochiq muammo bor, ortib bo\'lmaydi',
   'invalid loading date': 'Ortilish sanasi noto\'g\'ri',
@@ -55,13 +61,35 @@
   'cash movement not found': 'Moliya harakati topilmadi',
   'cash movement already voided': 'Bu harakat allaqachon bekor qilingan',
   'cash movement void window expired': 'Bekor qilish muddati tugagan (2 daqiqa)',
+  'amount exceeds remaining': "Summa qoldiqdan oshib ketdi",
+  'agent advance insufficient': "Agent avansida mablag' yetarli emas",
+  'agent advance already used': "Avansdan to'lov qilingan, uni bekor qilib bo'lmaydi",
+  'invalid amount': "Summa noto'g'ri",
+  'invalid cash movement': "To'lov ma'lumotlari noto'g'ri",
   'invalid file type': 'Fayl turi noto\'g\'ri',
+  'truck already exists': 'Bu nomerli fura allaqachon mavjud',
+  'truck plate belongs to deleted truck':
+    "Bu nomer o'chirilgan furaga tegishli — uni \"Yangi fura\" orqali qayta kiriting (tiklanadi)",
+  'truck not found': 'Fura topilmadi',
+  'truck required': 'Furani tanlang',
+  'trip not found': 'Tashish topilmadi',
+  'trip not arrived': "Baho faqat yetib borgan tashishga qo'yiladi",
+  'invalid rating': "Baho noto'g'ri",
+  'invalid arrival date': "Yetib borish sanasi noto'g'ri (ortilishdan oldin bo'lmasin)",
+  'gps device not found': "Bunday GPS qurilma bazada yo'q",
+  'device not connected': "GPS qurilma hozir serverga ulanmagan (offline)",
+  'device did not reply': 'GPS qurilma javob bermadi',
+  'gps tcp server is disabled': "GPS server o'chirilgan",
+  'imei and minutes (1-720) required': "Interval 1 dan 720 daqiqagacha bo'lishi kerak",
 }
 
 const successMessages = {
   'password updated': 'Parol muvaffaqiyatli yangilandi',
   'password too short': 'Parol kamida 8 ta belgidan iborat bo\'lishi kerak',
   'user deleted': 'Foydalanuvchi muvaffaqiyatli o\'chirildi',
+  'truck deleted': "Fura o'chirildi",
+  'trip rated': 'Saqlandi',
+  'arrival updated': 'Yetib borish sanasi saqlandi',
 }
 
 function translateMessage(message, dictionary, fallback) {
@@ -102,6 +130,12 @@ export function getSuccessMessage(response) {
   const method = response.config.method?.toUpperCase()
   const url = response.config.url || ''
 
+  if (method === 'POST' && url.endsWith('/gps/eco')) {
+    return `Eco rejim yoqildi${data?.reply ? `: ${data.reply}` : ''}`
+  }
+  if (method === 'POST' && url.endsWith('/gps/usb/configure')) {
+    return `GPS qurilma sozlandi${data?.result?.imei ? ` (IMEI ${data.result.imei})` : ''}`
+  }
   if (method === 'POST' && url.endsWith('/auth/login')) {
     return 'Muvaffaqiyatli kirildi'
   }
@@ -173,6 +207,15 @@ export function getSuccessMessage(response) {
   }
   if (method === 'DELETE' && url.includes('/zayavka-statuses/')) {
     return 'Status muvaffaqiyatli o\'chirildi'
+  }
+  if (method === 'POST' && url.endsWith('/trucks')) {
+    return data?.truck?.restored ? "Avval o'chirilgan fura tiklandi" : 'Fura yaratildi'
+  }
+  if (method === 'PUT' && url.includes('/trucks/')) {
+    return 'Fura saqlandi'
+  }
+  if (url.includes('/trucks/') && url.includes('/files')) {
+    return method === 'DELETE' ? "Fayl o'chirildi" : 'Fayllar yuklandi'
   }
   if (method === 'POST' && url.endsWith('/trackings')) {
     return 'Tracking muvaffaqiyatli yaratildi'

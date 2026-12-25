@@ -48,7 +48,8 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 	}
 
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, COALESCE(agent_ledger_entry_id, 0), COALESCE(warehouse_ledger_entry_id, 0)
+		`SELECT id, COALESCE(agent_ledger_entry_id, 0), COALESCE(warehouse_ledger_entry_id, 0),
+		        COALESCE(kind, ''), COALESCE(agent_id, 0)
 		 FROM cash_movements
 		 WHERE voided_at IS NULL AND (id = $1 OR parent_movement_id = $1)
 		 FOR UPDATE`,
@@ -61,11 +62,13 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 		ID         int64
 		LedgerID   int64
 		WhLedgerID int64
+		Kind       string
+		AgentID    int64
 	}
 	targets := make([]voidTarget, 0)
 	for rows.Next() {
 		var item voidTarget
-		if err := rows.Scan(&item.ID, &item.LedgerID, &item.WhLedgerID); err != nil {
+		if err := rows.Scan(&item.ID, &item.LedgerID, &item.WhLedgerID, &item.Kind, &item.AgentID); err != nil {
 			rows.Close()
 			return models.CashMovement{}, err
 		}
@@ -78,6 +81,19 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 	rows.Close()
 	if len(targets) == 0 {
 		targets = []voidTarget{{ID: id}}
+	}
+
+	var grantAgentID int64
+	for _, item := range targets {
+		if item.Kind == models.CashKindAgentAdvanceGrant {
+			grantAgentID = item.AgentID
+			break
+		}
+	}
+	if grantAgentID > 0 {
+		if err := lockAgentTx(ctx, tx, grantAgentID); err != nil && !errors.Is(err, ErrInvalidCashMovement) {
+			return models.CashMovement{}, err
+		}
 	}
 
 	for _, item := range targets {
@@ -105,6 +121,16 @@ func (r *Repo) VoidCashMovement(ctx context.Context, id, voidedBy int64) (models
 			); err != nil {
 				return models.CashMovement{}, err
 			}
+		}
+	}
+	// Avansdan to'lov qilingan bo'lsa, avansni bekor qilib bo'lmaydi (qoldiq manfiy bo'lib qoladi).
+	if grantAgentID > 0 {
+		usd, cny, err := agentAdvanceBalance(ctx, tx, grantAgentID)
+		if err != nil {
+			return models.CashMovement{}, err
+		}
+		if usd < -0.004 || cny < -0.004 {
+			return models.CashMovement{}, ErrAgentAdvanceInUse
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -169,7 +195,7 @@ func (r *Repo) ListCashMovements(ctx context.Context, filter CashMovementFilter)
 			OR (
 				m.warehouse_transfer_id IS NOT NULL AND EXISTS (
 					SELECT 1 FROM warehouse_transfers wt
-					WHERE wt.id = m.warehouse_transfer_id AND wt.agent_id = $%d
+					WHERE wt.id = m.warehouse_transfer_id AND COALESCE(wt.agent_id, wt.declarant_agent_id) = $%d
 				)
 			)
 		)`, argIndex, argIndex, argIndex)
@@ -188,7 +214,7 @@ func (r *Repo) ListCashMovements(ctx context.Context, filter CashMovementFilter)
 			OR (
 				m.warehouse_transfer_id IS NOT NULL AND EXISTS (
 					SELECT 1 FROM warehouse_transfers wt
-					WHERE wt.id = m.warehouse_transfer_id AND wt.from_warehouse_id = $%d
+					WHERE wt.id = m.warehouse_transfer_id AND COALESCE((SELECT le.warehouse_id FROM warehouse_ledger_entries le WHERE le.warehouse_transfer_id = wt.id AND le.entry_type = 'warehouse_transfer_charge' AND le.voided_at IS NULL ORDER BY le.id LIMIT 1), wt.from_warehouse_id) = $%d
 				)
 			)
 		)`, argIndex, argIndex, argIndex)
@@ -265,11 +291,11 @@ func (r *Repo) buildAdvanceSummary(ctx context.Context) (models.CashMovementSumm
 	if err := r.store.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(CASE WHEN kind IN ($1, $2, $3) THEN amount_usd ELSE 0 END), 0),
 		        COALESCE(SUM(CASE WHEN kind IN ($1, $2, $3) THEN amount_cny ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN kind IN ($4, $5) THEN amount_usd ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN kind IN ($4, $5) THEN amount_cny ELSE 0 END), 0)
+		        COALESCE(SUM(CASE WHEN kind IN ($4, $5, $6) THEN amount_usd ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN kind IN ($4, $5, $6) THEN amount_cny ELSE 0 END), 0)
 		 FROM cash_movements WHERE voided_at IS NULL`,
 		models.CashKindReceiverIn, models.CashKindReceiverAdvanceIn, models.CashKindReceiverTrackingIn,
-		models.CashKindAgentAdvanceGrant, models.CashKindAgentPaymentOut,
+		models.CashKindAgentAdvanceGrant, models.CashKindAgentPaymentOut, models.CashKindWarehousePaymentOut,
 	).Scan(&summary.TotalInUSD, &summary.TotalInCNY, &summary.TotalOutUSD, &summary.TotalOutCNY); err != nil {
 		return summary, err
 	}
@@ -278,42 +304,27 @@ func (r *Repo) buildAdvanceSummary(ctx context.Context) (models.CashMovementSumm
 	summary.TotalOutUSD = roundMoney(summary.TotalOutUSD)
 	summary.TotalOutCNY = roundMoney(summary.TotalOutCNY)
 
-	recvRows, err := r.store.db.QueryContext(ctx,
-		`SELECT recv.id, recv.name,
-		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind IN ($2, $3, $4) THEN -m.amount_usd ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_cny WHEN m.kind IN ($2, $3, $4) THEN -m.amount_cny ELSE 0 END), 0)
-		 FROM receivers recv
-		 LEFT JOIN cash_movements m ON m.receiver_id = recv.id AND m.voided_at IS NULL AND m.kind IN ($1, $2, $3, $4)
-		 WHERE recv.deleted_at IS NULL
-		 GROUP BY recv.id, recv.name
-		 HAVING GREATEST(COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_usd WHEN m.kind IN ($2, $3, $4) THEN -m.amount_usd ELSE 0 END), 0), 0) > 0.004
-		     OR GREATEST(COALESCE(SUM(CASE WHEN m.kind = $1 THEN m.amount_cny WHEN m.kind IN ($2, $3, $4) THEN -m.amount_cny ELSE 0 END), 0), 0) > 0.004
-		 ORDER BY recv.name`,
-		models.CashKindReceiverAdvanceIn,
-		models.CashKindReceiverAdvanceApply,
-		models.CashKindReceiverTrackingIn,
-		models.CashKindReceiverCrossSettle,
-	)
+	parties, err := r.listReceiverParties(ctx)
 	if err != nil {
 		return summary, err
 	}
-	defer recvRows.Close()
-	for recvRows.Next() {
-		var item models.PartyAdvanceBalance
-		if err := recvRows.Scan(&item.ID, &item.Name, &item.BalanceUSD, &item.BalanceCNY); err != nil {
-			return summary, err
-		}
-		item.BalanceUSD = leftoverAdvance(item.BalanceUSD, 0)
-		item.BalanceCNY = leftoverAdvance(item.BalanceCNY, 0)
-		if item.BalanceUSD <= 0.004 && item.BalanceCNY <= 0.004 {
+	for _, p := range parties {
+		if p.AdvanceUSD <= 0.004 && p.AdvanceCNY <= 0.004 {
 			continue
 		}
-		summary.ReceiverAdvances = append(summary.ReceiverAdvances, item)
+		summary.ReceiverAdvances = append(summary.ReceiverAdvances, models.PartyAdvanceBalance{
+			ID: p.ID, Name: p.Name, BalanceUSD: p.AdvanceUSD, BalanceCNY: p.AdvanceCNY,
+		})
 	}
+	summary.AgentAdvances, err = r.listAgentAdvances(ctx)
+	if err != nil {
+		return summary, err
+	}
+	summary.AgentAdvanceTotalUSD, summary.AgentAdvanceTotalCNY = sumAgentAdvances(summary.AgentAdvances, 0)
 	summary.BalanceUSD, summary.BalanceCNY = cashRegisterFromReceiverAdvances(summary.ReceiverAdvances)
 	summary.ReceiverAdvanceTotalUSD = summary.BalanceUSD
 	summary.ReceiverAdvanceTotalCNY = summary.BalanceCNY
-	return summary, recvRows.Err()
+	return summary, nil
 }
 
 func sumPayableUnpaidTotals(items []models.CashPayableItem) (usd, cny float64) {
@@ -354,41 +365,6 @@ func cashRegisterFromReceiverAdvances(advances []models.PartyAdvanceBalance) (us
 		}
 	}
 	return roundMoney(usd), roundMoney(cny)
-}
-
-// receiverNetBalance: musbat = kredit, manfiy = qarz.
-// balance = (advance_in − apply) − tracking_in. Oldindan ko‘rsatkichi leftoverAdvance.
-func receiverNetBalance(advanceUSD, advanceCNY, trackingInUSD, trackingInCNY float64) (balUSD, balCNY float64) {
-	return roundMoney(advanceUSD - trackingInUSD), roundMoney(advanceCNY - trackingInCNY)
-}
-
-func (r *Repo) getReceiverAdvanceBalance(ctx context.Context, receiverID int64) (usd, cny float64, err error) {
-	err = r.store.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(CASE WHEN kind = $2 THEN amount_usd WHEN kind IN ($3, $4, $5) THEN -amount_usd ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN kind = $2 THEN amount_cny WHEN kind IN ($3, $4, $5) THEN -amount_cny ELSE 0 END), 0)
-		 FROM cash_movements
-		 WHERE receiver_id = $1 AND voided_at IS NULL AND kind IN ($2, $3, $4, $5)`,
-		receiverID,
-		models.CashKindReceiverAdvanceIn,
-		models.CashKindReceiverAdvanceApply,
-		models.CashKindReceiverTrackingIn,
-		models.CashKindReceiverCrossSettle,
-	).Scan(&usd, &cny)
-	return leftoverAdvance(usd, 0), leftoverAdvance(cny, 0), err
-}
-
-// getReceiverCashExposure: balans = advance_net − tracking_in.
-func (r *Repo) getReceiverCashExposure(ctx context.Context, receiverID int64) (usd, cny float64, err error) {
-	parties, err := r.listReceiverParties(ctx)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, party := range parties {
-		if party.ID == receiverID {
-			return party.BalanceUSD, party.BalanceCNY, nil
-		}
-	}
-	return r.getReceiverAdvanceBalance(ctx, receiverID)
 }
 
 func (r *Repo) ListCashPayableItems(ctx context.Context, agentID int64) (models.CashPayableResponse, error) {
@@ -687,33 +663,98 @@ func (r *Repo) ListCashReceiverUnpaidItems(ctx context.Context, receiverID int64
 	if err != nil {
 		return models.CashPayableResponse{}, err
 	}
-	if receiverID > 0 {
-		for _, party := range parties {
-			if party.ID == receiverID {
-				applyReceiverPartyToResponse(&resp, party)
-				break
-			}
-		}
-	} else {
-		resp.Parties = parties
-	}
 	if err := r.attachWarehouseRemainingToPayableItems(ctx, resp.Items); err != nil {
 		return models.CashPayableResponse{}, err
 	}
 	if err := r.attachAgentRemainingToPayableItems(ctx, resp.Items); err != nil {
 		return models.CashPayableResponse{}, err
 	}
+	if err := r.attachReceiverSideOwed(ctx, resp.Items); err != nil {
+		return models.CashPayableResponse{}, err
+	}
+	// Ochiq pozitsiya: mijoz ulushidan agent yoki omborga hali to'lanmagan qismi bor.
 	open := make([]models.CashPayableItem, 0, len(resp.Items))
 	for _, item := range resp.Items {
-		if cashPayableItemOpen(
-			item.RemainingUSD, item.AgentRemainingUSD, item.RemainingCNY, item.AgentRemainingCNY,
-		) || item.WarehouseRemainingUSD > 0.004 || item.WarehouseRemainingCNY > 0.004 {
+		if item.ReceiverAgentOwedUSD > 0.004 || item.ReceiverAgentOwedCNY > 0.004 ||
+			item.ReceiverWarehouseOwedUSD > 0.004 || item.ReceiverWarehouseOwedCNY > 0.004 {
 			open = append(open, item)
 		}
 	}
 	resp.Items = open
-	resp.UnpaidTotalUSD, resp.UnpaidTotalCNY = sumPayableUnpaidTotals(open)
+	if receiverID > 0 {
+		for _, party := range parties {
+			if party.ID == receiverID {
+				applyReceiverPartyToResponse(&resp, party)
+				resp.UnpaidTotalUSD, resp.UnpaidTotalCNY = party.UnpaidUSD, party.UnpaidCNY
+				break
+			}
+		}
+		return resp, nil
+	}
+	resp.Parties = parties
+	applyReceiverPartyToResponse(&resp, sumReceiverParties(parties))
+	resp.UnpaidTotalUSD = roundMoney(resp.UnpaidAgentUSD + resp.UnpaidWarehouseUSD)
+	resp.UnpaidTotalCNY = roundMoney(resp.UnpaidAgentCNY + resp.UnpaidWarehouseCNY)
 	return resp, nil
+}
+
+// sumReceiverParties: barcha mijozlar bo'yicha jami (oldindan va qarz alohida yig'iladi, o'zaro yopilmaydi).
+func sumReceiverParties(parties []models.CashReceiverParty) models.CashReceiverParty {
+	var t models.CashReceiverParty
+	for _, p := range parties {
+		t.DepositedUSD += p.DepositedUSD
+		t.DepositedCNY += p.DepositedCNY
+		t.SpentUSD += p.SpentUSD
+		t.SpentCNY += p.SpentCNY
+		t.AdvanceUSD += p.AdvanceUSD
+		t.AdvanceCNY += p.AdvanceCNY
+		t.DebtUSD += p.DebtUSD
+		t.DebtCNY += p.DebtCNY
+		t.BalanceUSD += p.BalanceUSD
+		t.BalanceCNY += p.BalanceCNY
+		t.UnpaidAgentUSD += p.UnpaidAgentUSD
+		t.UnpaidAgentCNY += p.UnpaidAgentCNY
+		t.UnpaidWarehouseUSD += p.UnpaidWarehouseUSD
+		t.UnpaidWarehouseCNY += p.UnpaidWarehouseCNY
+		t.FinalUSD += p.FinalUSD
+		t.FinalCNY += p.FinalCNY
+	}
+	for _, v := range []*float64{
+		&t.DepositedUSD, &t.DepositedCNY, &t.SpentUSD, &t.SpentCNY, &t.AdvanceUSD, &t.AdvanceCNY,
+		&t.DebtUSD, &t.DebtCNY, &t.BalanceUSD, &t.BalanceCNY, &t.UnpaidAgentUSD, &t.UnpaidAgentCNY,
+		&t.UnpaidWarehouseUSD, &t.UnpaidWarehouseCNY, &t.FinalUSD, &t.FinalCNY,
+	} {
+		*v = roundMoney(*v)
+	}
+	return t
+}
+
+// attachReceiverSideOwed: har qatorga mijozning agent va ombor ulushidagi qoldig'i (mijoz nomidan to'lov limiti).
+func (r *Repo) attachReceiverSideOwed(ctx context.Context, items []models.CashPayableItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	agentClients, err := r.listPayableClients(ctx, models.CashSettleSideAgent)
+	if err != nil {
+		return err
+	}
+	warehouseClients, err := r.listPayableClients(ctx, models.CashSettleSideWarehouse)
+	if err != nil {
+		return err
+	}
+	find := func(clients map[string][]models.CashPayableClient, item models.CashPayableItem) (float64, float64) {
+		for _, c := range clients[payableClientKey(item.Kind, item.ID)] {
+			if c.ReceiverID == item.ReceiverID {
+				return c.RemainingUSD, c.RemainingCNY
+			}
+		}
+		return 0, 0
+	}
+	for i := range items {
+		items[i].ReceiverAgentOwedUSD, items[i].ReceiverAgentOwedCNY = find(agentClients, items[i])
+		items[i].ReceiverWarehouseOwedUSD, items[i].ReceiverWarehouseOwedCNY = find(warehouseClients, items[i])
+	}
+	return nil
 }
 
 func (r *Repo) attachWarehouseRemainingToPayableItems(ctx context.Context, items []models.CashPayableItem) error {
@@ -786,10 +827,19 @@ func cashMovementSelectSQL() string {
 	               COALESCE(m.zayavka_id, 0), COALESCE(z.general_name, ''),
 	               COALESCE(m.tracking_id, 0), COALESCE(m.warehouse_transfer_id, 0),
 	               COALESCE(m.agent_ledger_entry_id, 0), COALESCE(m.warehouse_ledger_entry_id, 0),
-	               COALESCE(m.parent_movement_id, 0),
+	               COALESCE(m.parent_movement_id, 0), COALESCE(pm.kind, ''), COALESCE(pa.name, ''),
+	               CASE WHEN m.kind = 'agent_advance_apply' THEN COALESCE((
+	                   SELECT string_agg(DISTINCT cr.name, ', ')
+	                   FROM cash_movements c
+	                   JOIN receivers cr ON cr.id = c.receiver_id
+	                   WHERE c.parent_movement_id = COALESCE(m.parent_movement_id, m.id)
+	               ), '') ELSE '' END,
+	               COALESCE(m.settle_side, ''),
 	               COALESCE(m.comment, ''), COALESCE(m.created_by, 0), COALESCE(cu.username, ''),
 	               m.created_at, m.voided_at, COALESCE(m.voided_by, 0), COALESCE(vu.username, '')
 	        FROM cash_movements m
+	        LEFT JOIN cash_movements pm ON pm.id = m.parent_movement_id
+	        LEFT JOIN agents pa ON pa.id = pm.agent_id
 	        LEFT JOIN receivers recv ON recv.id = m.receiver_id
 	        LEFT JOIN agents a ON a.id = m.agent_id
 	        LEFT JOIN warehouses w ON w.id = m.warehouse_id
@@ -812,7 +862,8 @@ func scanCashMovement(row cashMovementScanner) (models.CashMovement, error) {
 		&item.ReceiverID, &item.ReceiverName, &item.AgentID, &item.AgentName,
 		&item.WarehouseID, &item.WarehouseName,
 		&item.ZayavkaID, &item.ZayavkaName, &item.TrackingID, &item.WarehouseTransferID,
-		&item.AgentLedgerEntryID, &item.WarehouseLedgerEntryID, &item.ParentMovementID, &item.Comment,
+		&item.AgentLedgerEntryID, &item.WarehouseLedgerEntryID, &item.ParentMovementID, &item.ParentKind, &item.ParentAgentName, &item.SettledReceivers,
+		&item.SettleSide, &item.Comment,
 		&item.CreatedBy, &item.CreatedByUsername, &createdAt, &voidedAt,
 		&item.VoidedBy, &item.VoidedByUsername,
 	); err != nil {

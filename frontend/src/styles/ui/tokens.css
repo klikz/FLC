@@ -1,0 +1,140 @@
+/* Dizayn tokenlari — barcha ui-* komponentlar faqat shu o'zgaruvchilardan foydalanadi */
+:root {
+  color-scheme: dark;
+
+  /* Ranglar */
+  --c-bg: #0e0e0f;
+  --c-surface: #161617;
+  --c-surface-2: #1c1c1e;
+  --c-surface-3: #121213;
+  --c-hover: rgba(255, 255, 255, 0.04);
+  --c-border: #2a2a2c;
+  --c-border-2: #3d3d40;
+  --c-text: #f2f2f2;
+  --c-text-2: #c9c9cc;
+  --c-muted: #8e8e93;
+  --c-faint: #5e5e63;
+
+  --c-accent: #e31b23;
+  --c-accent-2: #f2373e;
+  --c-accent-soft: rgba(227, 27, 35, 0.13);
+  --c-accent-line: rgba(227, 27, 35, 0.45);
+
+  --c-success: #2fb35a;
+  --c-success-soft: rgba(47, 179, 90, 0.14);
+  --c-warn: #f0b429;
+  --c-warn-soft: rgba(240, 180, 41, 0.13);
+  --c-info: #5a96e6;
+  --c-info-soft: rgba(90, 150, 230, 0.13);
+  --c-violet: #a77bf0;
+
+  --c-strong: #ffffff;
+  --c-raise: #2a2a2d;
+  --c-raise-2: #262628;
+  --c-raise-3: #232326;
+  --c-line-soft: #232325;
+  --c-border-3: #55555a;
+  --c-surface-4: #1a1a1c;
+  --c-danger-text: #ff8a8f;
+  --c-success-text: #7ee2a0;
+  --c-warn-text: #f5d27a;
+  --c-info-text: #8fbff5;
+  --c-scroll: #3a3a3d;
+  --c-accent-border: #3b2326;
+  --c-accent-border-2: #6b2525;
+  --c-accent-bg: #1c1415;
+  --c-accent-pop-bg: rgba(26, 19, 20, 0.96);
+  --c-nav-bg: rgba(18, 18, 19, 0.92);
+  --c-pop-bg: rgba(28, 28, 30, 0.98);
+  --c-pop-glow: rgba(22, 22, 23, 0.9);
+  --c-overlay: rgba(0, 0, 0, 0.62);
+  --shadow-color: rgba(0, 0, 0, 0.5);
+
+  /* O'lchamlar (ixcham) */
+  --h-control: 32px;
+  --h-control-sm: 26px;
+  --h-row: 34px;
+  --h-list-row: 32px;
+  --h-nav: 48px;
+
+  --r-lg: 10px;
+  --r-md: 7px;
+  --r-sm: 5px;
+  --r-pill: 999px;
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 19px;
+
+  --ring: 0 0 0 3px rgba(227, 27, 35, 0.22);
+  --shadow-pop: 0 18px 48px var(--shadow-color);
+
+  /* Forma maydoni ustuni: keng ekranda 5 ta (har biri <= 20%) */
+  --field-gap: 10px;
+  --field-col: max(9.5rem, calc((100% - 4 * var(--field-gap)) / 5));
+
+  --aside-w: 300px;
+}
+
+/* Yorug' mavzu */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --c-bg: #f3f4f6;
+  --c-surface: #ffffff;
+  --c-surface-2: #f7f7f9;
+  --c-surface-3: #eeeff2;
+  --c-hover: rgba(0, 0, 0, 0.045);
+  --c-border: #dcdce1;
+  --c-border-2: #c4c4cb;
+  --c-text: #1a1a1d;
+  --c-text-2: #3d3d42;
+  --c-muted: #6b6b73;
+  --c-faint: #9a9aa2;
+
+  --c-accent: #d4141c;
+  --c-accent-2: #e31b23;
+  --c-accent-soft: rgba(212, 20, 28, 0.09);
+  --c-accent-line: rgba(212, 20, 28, 0.4);
+
+  --c-success: #1f9a4a;
+  --c-success-soft: rgba(31, 154, 74, 0.12);
+  --c-warn: #c78a00;
+  --c-warn-soft: rgba(199, 138, 0, 0.13);
+  --c-info: #2f6fd0;
+  --c-info-soft: rgba(47, 111, 208, 0.11);
+  --c-violet: #7c4dd6;
+
+  --c-strong: #0b0b0d;
+  --c-raise: #e8e8ec;
+  --c-raise-2: #ececf0;
+  --c-raise-3: #f0f0f3;
+  --c-line-soft: #ebebef;
+  --c-border-3: #b0b0b8;
+  --c-surface-4: #f6f6f8;
+  --c-danger-text: #c0121a;
+  --c-success-text: #17803d;
+  --c-warn-text: #8a5d00;
+  --c-info-text: #1f5fb8;
+  --c-scroll: #c3c3ca;
+  --c-accent-border: #f1c7c9;
+  --c-accent-border-2: #e49a9e;
+  --c-accent-bg: #fdf1f1;
+  --c-accent-pop-bg: rgba(255, 246, 246, 0.98);
+  --c-nav-bg: rgba(255, 255, 255, 0.92);
+  --c-pop-bg: rgba(255, 255, 255, 0.98);
+  --c-pop-glow: rgba(255, 255, 255, 0.95);
+  --c-overlay: rgba(20, 20, 25, 0.42);
+  --shadow-color: rgba(20, 20, 30, 0.16);
+
+  --ring: 0 0 0 3px rgba(212, 20, 28, 0.2);
+}

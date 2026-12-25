@@ -14,6 +14,15 @@ type Config struct {
 	Database DatabaseConfig `toml:"database"`
 	JWT      JWTConfig      `toml:"jwt"`
 	Log      LogConfig      `toml:"log"`
+	GPS      GPSConfig      `toml:"gps"`
+}
+
+type GPSConfig struct {
+	// TCPPort — GT06 (WanWay) trackerlari ulanadigan TCP port; bo'sh bo'lsa o'chiq.
+	TCPPort string `toml:"tcp_port"`
+	// PublicServer — trackerlarga USB orqali yoziladigan server adresi (host:port), agar
+	// oldin boshqa adres kiritilmagan bo'lsa.
+	PublicServer string `toml:"public_server"`
 }
 
 type ServerConfig struct {
@@ -105,6 +114,8 @@ func applyEnvironment(cfg *Config) {
 	setString("FLC_JWT_SECRET", &cfg.JWT.Secret)
 	setString("FLC_LOG_FILE", &cfg.Log.File)
 	setString("FLC_LOG_LEVEL", &cfg.Log.Level)
+	setString("FLC_GPS_TCP_PORT", &cfg.GPS.TCPPort)
+	setString("FLC_GPS_PUBLIC_SERVER", &cfg.GPS.PublicServer)
 	setInt("FLC_REQUEST_TIMEOUT_SEC", &cfg.Server.RequestTimeoutSec)
 	setInt("FLC_MAX_UPLOAD_MB", &cfg.Server.MaxUploadMB)
 	setInt("FLC_DB_MAX_OPEN_CONNS", &cfg.Database.MaxOpenConns)

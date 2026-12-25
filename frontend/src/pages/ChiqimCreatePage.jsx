@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useToast } from '../contexts/ToastContext'
 import {
   dispatchWarehouseChiqim,
   fetchReceivers,
@@ -7,81 +8,110 @@ import {
   fetchWarehouseRecentChiqim,
   fetchWarehouses,
 } from '../services/api'
+import TruckPicker from '../components/TruckPicker'
+import { formatDateTime } from '../utils/formatters'
+import {
+  Button,
+  Card,
+  CreateSidePanel,
+  Dropdown,
+  EmptyState,
+  Field,
+  Fields,
+  Page,
+  PageHeader,
+  Plate,
+  SearchInput,
+  Skeleton,
+  Split,
+} from '../ui'
+
+const EMPTY_TRANSPORT = { truck_id: '', car_number: '', driver_name: '', driver_phone: '' }
+
+function availableOf(item) {
+  return Number(item.available_quantity ?? item.quantity) || 0
+}
 
 function ChiqimCreatePage({ warehouseType = 'tashqi' }) {
   const [searchParams] = useSearchParams()
+  const { showSuccess, showError } = useToast()
+  const isIchki = warehouseType === 'ichki'
   const [warehouses, setWarehouses] = useState([])
   const [receivers, setReceivers] = useState([])
   const [warehouseId, setWarehouseId] = useState(searchParams.get('warehouse_id') || '')
-  const [warehouse, setWarehouse] = useState(null)
   const [balanceItems, setBalanceItems] = useState([])
   const [recentChiqimItems, setRecentChiqimItems] = useState([])
   const [loadingWarehouses, setLoadingWarehouses] = useState(true)
   const [loadingBalance, setLoadingBalance] = useState(false)
-  const [loadingRecentChiqim, setLoadingRecentChiqim] = useState(false)
-  const [dispatchingId, setDispatchingId] = useState(null)
-  const [dispatchDialog, setDispatchDialog] = useState(null)
+  const [search, setSearch] = useState('')
+  // balance_item_id -> chiqariladigan miqdor (string, input qiymati)
+  const [selected, setSelected] = useState({})
+  const [receiverId, setReceiverId] = useState('')
+  const [transport, setTransport] = useState(EMPTY_TRANSPORT)
+  const [comment, setComment] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const requestIdRef = useRef(0)
 
-  const title = warehouseType === 'ichki' ? 'Ichki ombor — Chiqim' : 'Tashqi ombor — Chiqim'
+  const title = isIchki ? 'Ichki ombor — Chiqim' : 'Tashqi ombor — Chiqim'
 
-  const loadBalanceData = useCallback(async (activeRef) => {
-    if (!warehouseId) {
-      setWarehouse(null)
+  const loadBalanceData = useCallback(async (id) => {
+    const requestId = ++requestIdRef.current
+    if (!id) {
       setBalanceItems([])
       setRecentChiqimItems([])
       return
     }
     setLoadingBalance(true)
-    setLoadingRecentChiqim(true)
     try {
       const [balanceData, chiqimData] = await Promise.all([
-        fetchWarehouseBalance(warehouseId),
-        fetchWarehouseRecentChiqim(warehouseId),
+        fetchWarehouseBalance(id),
+        fetchWarehouseRecentChiqim(id),
       ])
-      if (activeRef.current) {
-        setWarehouse(balanceData.warehouse || chiqimData.warehouse || null)
-        const items = (balanceData.balance || []).filter(
-          (item) =>
-            item.status === 'omborda' && (item.available_quantity ?? item.quantity) > 0,
-        )
-        setBalanceItems(items)
-        setRecentChiqimItems(chiqimData.chiqim || [])
-      }
+      if (requestId !== requestIdRef.current) return
+      setBalanceItems(
+        (balanceData.balance || []).filter(
+          (item) => item.status === 'omborda' && availableOf(item) > 0,
+        ),
+      )
+      setRecentChiqimItems(chiqimData.chiqim || [])
     } catch {
-      if (activeRef.current) {
-        setWarehouse(null)
+      if (requestId === requestIdRef.current) {
         setBalanceItems([])
         setRecentChiqimItems([])
       }
     } finally {
-      if (activeRef.current) {
+      if (requestId === requestIdRef.current) {
         setLoadingBalance(false)
-        setLoadingRecentChiqim(false)
       }
     }
-  }, [warehouseId])
+  }, [])
 
   useEffect(() => {
     let active = true
     async function loadWarehouses() {
+      setLoadingWarehouses(true)
       try {
         const [warehouseList, receiverList] = await Promise.all([
           fetchWarehouses(warehouseType),
           fetchReceivers(),
         ])
-        if (active) {
-          setWarehouses(warehouseList)
-          setReceivers(receiverList)
-        }
+        if (!active) return
+        setWarehouses(warehouseList)
+        setReceivers(receiverList || [])
+        setWarehouseId((current) => {
+          if (current && warehouseList.some((item) => String(item.id) === String(current))) {
+            return String(current)
+          }
+          return warehouseList.length > 0 ? String(warehouseList[0].id) : ''
+        })
       } catch {
         if (active) {
           setWarehouses([])
           setReceivers([])
+          setWarehouseId('')
         }
       } finally {
-        if (active) {
-          setLoadingWarehouses(false)
-        }
+        if (active) setLoadingWarehouses(false)
       }
     }
     loadWarehouses()
@@ -91,290 +121,369 @@ function ChiqimCreatePage({ warehouseType = 'tashqi' }) {
   }, [warehouseType])
 
   useEffect(() => {
-    const activeRef = { current: true }
-    loadBalanceData(activeRef)
+    setSelected({})
+    setSearch('')
+    loadBalanceData(warehouseId)
     return () => {
-      activeRef.current = false
+      requestIdRef.current += 1
     }
-  }, [loadBalanceData])
+  }, [warehouseId, loadBalanceData])
 
-  const openDispatchDialog = (item) => {
-    const available = item.available_quantity ?? item.quantity
-    setDispatchDialog({
-      item: { ...item, quantity: available },
-      dispatched_quantity: available,
-      recipient_name: '',
-      comment: '',
+  const filteredItems = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return balanceItems
+    return balanceItems.filter((item) =>
+      [item.name, item.model, item.batch, item.zayavka_name, `#${item.zayavka_id}`, `#${item.tracking_id}`]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query)),
+    )
+  }, [balanceItems, search])
+
+  const selectedItems = useMemo(
+    () => balanceItems.filter((item) => selected[item.id] !== undefined),
+    [balanceItems, selected],
+  )
+
+  const lineErrors = useMemo(() => {
+    const errors = {}
+    selectedItems.forEach((item) => {
+      const qty = Number(selected[item.id])
+      if (!qty || qty <= 0) errors[item.id] = 'Miqdor kiriting'
+      else if (qty > availableOf(item)) errors[item.id] = `Maks. ${availableOf(item)}`
+    })
+    return errors
+  }, [selectedItems, selected])
+
+  const allFilteredSelected =
+    filteredItems.length > 0 && filteredItems.every((item) => selected[item.id] !== undefined)
+
+  const toggleItem = (item) => {
+    setSelected((current) => {
+      const next = { ...current }
+      if (next[item.id] !== undefined) delete next[item.id]
+      else next[item.id] = String(availableOf(item))
+      return next
     })
   }
 
-  const updateDispatchField = (field, value) => {
-    setDispatchDialog((current) => {
-      if (!current) {
-        return current
+  const toggleAllFiltered = () => {
+    setSelected((current) => {
+      const next = { ...current }
+      if (allFilteredSelected) {
+        filteredItems.forEach((item) => delete next[item.id])
+      } else {
+        filteredItems.forEach((item) => {
+          if (next[item.id] === undefined) next[item.id] = String(availableOf(item))
+        })
       }
-      return { ...current, [field]: value }
+      return next
     })
   }
 
-  const handleDispatch = async () => {
-    if (!dispatchDialog) {
-      return
-    }
-    const { item, dispatched_quantity, recipient_name, comment } = dispatchDialog
-    const qty = Number(dispatched_quantity)
-    if (!qty || qty <= 0 || qty > item.quantity) {
-      return
-    }
+  const updateQuantity = (id, value) => {
+    setSelected((current) => ({ ...current, [id]: value }))
+  }
 
-    setDispatchingId(item.id)
+  const selectTruck = (id, truck) => {
+    setTransport({
+      truck_id: id,
+      car_number: truck?.plate_number || '',
+      driver_name: truck?.driver_name || '',
+      driver_phone: truck?.driver_phone || '',
+    })
+  }
+
+  const fullyDispatchedCount = selectedItems.filter(
+    (item) => Number(selected[item.id]) >= availableOf(item),
+  ).length
+
+  const handleSubmit = async (event) => {
+    event.preventDefault()
+    if (selectedItems.length === 0) return showError('Kamida bitta yukni tanlang')
+    if (Object.keys(lineErrors).length > 0) return showError('Chiqim miqdorlarini tekshiring')
+    if (isIchki && !receiverId) return showError('Mijozni tanlang')
+    if (isIchki && !transport.truck_id) return showError('Furani tanlang')
+
+    setSubmitting(true)
     try {
       await dispatchWarehouseChiqim(warehouseId, {
-        balance_item_id: item.id,
-        dispatched_quantity: qty,
-        recipient_name: recipient_name || '',
-        comment,
+        receiver_id: receiverId ? Number(receiverId) : 0,
+        truck_id: transport.truck_id ? Number(transport.truck_id) : 0,
+        lines: selectedItems.map((item) => ({
+          balance_item_id: item.id,
+          dispatched_quantity: Number(selected[item.id]),
+          comment: comment.trim(),
+        })),
       })
-      setDispatchDialog(null)
-      await loadBalanceData({ current: true })
+      showSuccess(`${selectedItems.length} ta yuk chiqim qilindi`)
+      setSelected({})
+      setTransport(EMPTY_TRANSPORT)
+      setComment('')
+      setReceiverId('')
+      await loadBalanceData(warehouseId)
     } catch {
       // toast interceptor shows backend error
     } finally {
-      setDispatchingId(null)
+      setSubmitting(false)
     }
   }
 
+  const selectedReceiver = receivers.find((item) => String(item.id) === String(receiverId))
+  const checklist = [
+    { label: 'Ombor', done: Boolean(warehouseId) },
+    { label: 'Yuk tanlangan', done: selectedItems.length > 0 },
+    { label: "Miqdorlar to'g'ri", done: selectedItems.length > 0 && Object.keys(lineErrors).length === 0 },
+    ...(isIchki
+      ? [
+          { label: 'Mijoz', done: Boolean(receiverId) },
+          { label: 'Fura', done: Boolean(transport.truck_id) },
+        ]
+      : []),
+  ]
+
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <h1>{title}</h1>
-        <p>Ombordan yuk chiqarish (GDN — Goods Dispatch Note)</p>
-        {warehouse && (
-          <p>Balans: {warehouse.balance_item_count || 0} ta yuk pozitsiyasi</p>
-        )}
-      </div>
-
-      <div className="zayavka-form">
-        <div className="zayavka-form__section">
-          <h2>Ombor tanlash</h2>
-          <div className="zayavka-form__main-grid">
-            <label>
-              Ombor
-              <select
-                name="warehouse_id"
-                value={warehouseId}
-                onChange={(event) => setWarehouseId(event.target.value)}
-                disabled={loadingWarehouses}
-                required
-              >
-                <option value="" disabled>
-                  Tanlang
-                </option>
-                {warehouses.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+    <Page>
+      <PageHeader
+        title={title}
+        subtitle={isIchki ? "Yuklarni tanlang, mijoz va mashina ma'lumotlarini kiriting" : 'Ombordan yuk chiqarish (GDN)'}
+        actions={
+          <div className="ui-page__picker">
+            <Dropdown
+              ariaLabel="Ombor"
+              items={warehouses}
+              value={warehouseId}
+              onChange={setWarehouseId}
+              placeholder={loadingWarehouses ? 'Yuklanmoqda...' : 'Omborni tanlang'}
+              emptyLabel="Ombor topilmadi"
+            />
           </div>
-        </div>
+        }
+      />
 
-        <div className="zayavka-form__section">
-          <h2>Chiqariladigan yuklar</h2>
-          {!warehouseId && (
-            <p className="content-message">Avval omborni tanlang</p>
-          )}
-          {warehouseId && loadingBalance && (
-            <p className="content-message">Yuklar yuklanmoqda...</p>
-          )}
-          {warehouseId && !loadingBalance && balanceItems.length === 0 && (
-            <p className="content-message">Chiqarish uchun mavjud yuklar topilmadi</p>
-          )}
-          {warehouseId && !loadingBalance && balanceItems.length > 0 && (
-            <div className="table-wrap table-wrap--fill">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Zayavka</th>
-                    <th>Nomi</th>
-                    <th>Model</th>
-                    <th>Mavjud</th>
-                    <th>Birlik</th>
-                    <th>Batch</th>
-                    <th>Tracking</th>
-                    <th>Qabul qilingan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {balanceItems.map((item) => (
-                    <tr
-                      key={item.id}
-                      className="data-table__row--clickable"
-                      onClick={() => openDispatchDialog(item)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          openDispatchDialog(item)
-                        }
-                      }}
-                      tabIndex={0}
-                      role="button"
-                    >
-                      <td>
-                        #{item.zayavka_id} {item.zayavka_name || ''}
-                      </td>
-                      <td>{item.name}</td>
-                      <td>{item.model || '-'}</td>
-                      <td>{item.quantity}</td>
-                      <td>{item.measurement_unit || '-'}</td>
-                      <td>{item.batch || '-'}</td>
-                      <td>#{item.tracking_id}</td>
-                      <td className="data-table__date">
-                        {item.created_at
-                          ? new Date(item.created_at).toLocaleString('uz-UZ')
-                          : '-'}
-                      </td>
-                    </tr>
+      <form onSubmit={handleSubmit}>
+        <Split
+          aside={
+            <CreateSidePanel
+              title="Chiqim hujjati"
+              warnings={[
+                {
+                  show: fullyDispatchedCount > 0,
+                  tone: 'info',
+                  text: `${fullyDispatchedCount} ta yuk to'liq chiqariladi va balansdan olib tashlanadi`,
+                },
+              ]}
+              summary={[
+                { label: 'Mijoz', value: selectedReceiver?.name || '—' },
+                { label: 'Mashina', value: transport.car_number.trim() ? <Plate>{transport.car_number.trim()}</Plate> : '—' },
+                { label: 'Haydovchi', value: transport.driver_name.trim() || '—' },
+                { label: 'Tanlangan yuklar', value: `${selectedItems.length} ta` },
+              ]}
+              checklist={checklist}
+              submitLabel={`Chiqim qilish${selectedItems.length ? ` (${selectedItems.length})` : ''}`}
+              submittingLabel="Chiqarilmoqda..."
+              submitting={submitting}
+              submitDisabled={selectedItems.length === 0 || !warehouseId}
+            >
+              {selectedItems.length === 0 ? (
+                <p className="ui-muted ui-text-sm">Jadvaldan chiqariladigan yuklarni belgilang</p>
+              ) : (
+                <ul className="ui-mini-list">
+                  {selectedItems.map((item) => (
+                    <li key={item.id}>
+                      <span className="ui-truncate">{item.name}</span>
+                      <strong>
+                        {selected[item.id] || 0} / {availableOf(item)} {item.measurement_unit || ''}
+                      </strong>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                </ul>
+              )}
+            </CreateSidePanel>
+          }
+        >
+          <Card title={isIchki ? 'Mijoz va mashina' : 'Qabul qiluvchi'} icon="🚚">
+            <Fields>
+              <Field label="Mijoz" required={isIchki} group>
+                <Dropdown
+                  ariaLabel="Mijoz"
+                  items={receivers}
+                  value={receiverId}
+                  onChange={setReceiverId}
+                  placeholder={isIchki ? 'Mijozni tanlang' : "Tanlang yoki bo'sh qoldiring"}
+                  emptyLabel="Mijozlar topilmadi"
+                />
+              </Field>
+              <Field label="Fura" required={isIchki} group>
+                <TruckPicker value={transport.truck_id} onChange={selectTruck} />
+              </Field>
+              <Field label="Haydovchi">
+                <input className="ui-input" value={transport.driver_name} placeholder="Furadan olinadi" readOnly disabled />
+              </Field>
+              <Field label="Telefon">
+                <input className="ui-input" value={transport.driver_phone} placeholder="Furadan olinadi" readOnly disabled />
+              </Field>
+              <Field label="Izoh">
+                <input className="ui-input" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Ixtiyoriy" />
+              </Field>
+            </Fields>
+          </Card>
 
-        <div className="zayavka-form__section">
-          <h2>Oxirgi 10 ta chiqim</h2>
-          {!warehouseId && (
-            <p className="content-message">Avval omborni tanlang</p>
-          )}
-          {warehouseId && loadingRecentChiqim && (
-            <p className="content-message">Chiqimlar yuklanmoqda...</p>
-          )}
-          {warehouseId && !loadingRecentChiqim && recentChiqimItems.length === 0 && (
-            <p className="content-message">Chiqimlar topilmadi</p>
-          )}
-          {warehouseId && !loadingRecentChiqim && recentChiqimItems.length > 0 && (
-            <div className="table-wrap table-wrap--fill">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Zayavka</th>
-                    <th>Nomi</th>
-                    <th>Model</th>
-                    <th>Chiqarilgan</th>
-                    <th>Qolgan</th>
-                    <th>Birlik</th>
-                    <th>Qabul qiluvchi</th>
-                    <th>Chiqargan</th>
-                    <th>Sana</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentChiqimItems.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        #{item.zayavka_id} {item.zayavka_name || ''}
-                      </td>
-                      <td>{item.name}</td>
-                      <td>{item.model || '-'}</td>
-                      <td>{item.dispatched_quantity}</td>
-                      <td>{item.balance_after}</td>
-                      <td>{item.measurement_unit || '-'}</td>
-                      <td>{item.recipient_name || '-'}</td>
-                      <td>{item.dispatched_by || '-'}</td>
-                      <td className="data-table__date">
-                        {item.dispatched_at
-                          ? new Date(item.dispatched_at).toLocaleString('uz-UZ')
-                          : '-'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {dispatchDialog && (
-        <div className="dialog-overlay" onClick={() => setDispatchDialog(null)}>
-          <div
-            className="dialog dialog--wide"
-            onClick={(event) => event.stopPropagation()}
+          <Card
+            title="Ombordagi yuklar"
+            icon="📦"
+            count={balanceItems.length}
+            actions={
+              <>
+                <SearchInput
+                  placeholder="Nomi, model, zayavka, batch..."
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  disabled={!warehouseId || balanceItems.length === 0}
+                  data-no-expand
+                />
+                {filteredItems.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={toggleAllFiltered}>
+                    {allFilteredSelected ? 'Bekor qilish' : 'Hammasini tanlash'}
+                  </Button>
+                )}
+              </>
+            }
           >
-            <h2>Yuk chiqarish</h2>
-            <p>
-              <strong>{dispatchDialog.item.name}</strong>
-              {dispatchDialog.item.model ? ` — ${dispatchDialog.item.model}` : ''}
-            </p>
-            <p>
-              Mavjud: {dispatchDialog.item.quantity}{' '}
-              {dispatchDialog.item.measurement_unit || ''}
-            </p>
+            {!warehouseId && !loadingWarehouses && <EmptyState>Avval omborni tanlang</EmptyState>}
+            {warehouseId && loadingBalance && <Skeleton rows={3} />}
+            {warehouseId && !loadingBalance && balanceItems.length === 0 && <EmptyState>Chiqarish uchun omborda yuk yo&apos;q</EmptyState>}
+            {warehouseId && !loadingBalance && balanceItems.length > 0 && filteredItems.length === 0 && (
+              <EmptyState>Qidiruv bo&apos;yicha yuk topilmadi</EmptyState>
+            )}
+            {warehouseId && !loadingBalance && filteredItems.length > 0 && (
+              <div className="ui-table-wrap ui-table-wrap--tall">
+                <table className="ui-table ui-table--clickable">
+                  <thead>
+                    <tr>
+                      <th className="ui-col-check" aria-label="Tanlash" />
+                      <th>Yuk</th>
+                      <th>Zayavka</th>
+                      <th>Izoh</th>
+                      <th className="ui-num">Mavjud</th>
+                      <th className="ui-col-qty">Chiqim</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredItems.map((item) => {
+                      const isSelected = selected[item.id] !== undefined
+                      const error = lineErrors[item.id]
+                      return (
+                        <tr key={item.id} className={isSelected ? 'is-selected' : undefined} onClick={() => toggleItem(item)}>
+                          <td className="ui-col-check">
+                            <input
+                              type="checkbox"
+                              className="ui-check"
+                              checked={isSelected}
+                              onChange={() => toggleItem(item)}
+                              onClick={(event) => event.stopPropagation()}
+                              aria-label={`${item.name} tanlash`}
+                            />
+                          </td>
+                          <td>
+                            <div className="ui-cell">
+                              <strong>{item.name}</strong>
+                              {item.model && <small>{item.model}</small>}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="ui-cell">
+                              <span>
+                                #{item.zayavka_id} {item.zayavka_name || ''}
+                              </span>
+                              <small>Tracking #{item.tracking_id}</small>
+                            </div>
+                          </td>
+                          <td>{item.batch || '—'}</td>
+                          <td className="ui-num">
+                            {availableOf(item)} <span className="ui-muted">{item.measurement_unit || ''}</span>
+                          </td>
+                          <td className="ui-col-qty" onClick={(event) => event.stopPropagation()}>
+                            {isSelected ? (
+                              <div className="ui-cell">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={availableOf(item)}
+                                  step="any"
+                                  className={`ui-input ui-input--sm ui-input--num${error ? ' is-invalid' : ''}`}
+                                  value={selected[item.id]}
+                                  onChange={(event) => updateQuantity(item.id, event.target.value)}
+                                  aria-label={`${item.name} chiqim miqdori`}
+                                />
+                                {error && <span className="ui-field__error">{error}</span>}
+                              </div>
+                            ) : (
+                              <span className="ui-muted">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
 
-            <div className="zayavka-form__main-grid">
-              <label>
-                Chiqariladigan miqdor
-                <input
-                  type="number"
-                  min="0.01"
-                  max={dispatchDialog.item.quantity}
-                  step="any"
-                  value={dispatchDialog.dispatched_quantity}
-                  onChange={(event) =>
-                    updateDispatchField('dispatched_quantity', event.target.value)
-                  }
-                />
-              </label>
-              <label>
-                Qabul qiluvchi
-                <select
-                  value={dispatchDialog.recipient_name}
-                  onChange={(event) =>
-                    updateDispatchField('recipient_name', event.target.value)
-                  }
-                >
-                  <option value="">Tanlang yoki bo&apos;sh qoldiring</option>
-                  {receivers.map((receiver) => (
-                    <option key={receiver.id} value={receiver.name}>
-                      {receiver.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="zayavka-form__full-width">
-                Izoh
-                <textarea
-                  rows={2}
-                  value={dispatchDialog.comment}
-                  onChange={(event) => updateDispatchField('comment', event.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="dialog__actions">
-              <button
-                type="button"
-                className="btn btn--secondary"
-                onClick={() => setDispatchDialog(null)}
-                disabled={dispatchingId !== null}
-              >
-                Bekor qilish
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={handleDispatch}
-                disabled={dispatchingId !== null}
-              >
-                {dispatchingId !== null ? 'Chiqarilmoqda...' : 'Chiqarish'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </section>
+          <Card title="Oxirgi 10 ta chiqim" icon="🕘" count={recentChiqimItems.length}>
+            {warehouseId && !loadingBalance && recentChiqimItems.length === 0 && <EmptyState>Chiqimlar hali yo&apos;q</EmptyState>}
+            {recentChiqimItems.length > 0 && (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
+                  <thead>
+                    <tr>
+                      <th>Sana</th>
+                      <th>Yuk</th>
+                      <th>Zayavka</th>
+                      <th className="ui-num">Chiqarilgan</th>
+                      <th className="ui-num">Qolgan</th>
+                      <th>Mijoz</th>
+                      <th>Mashina</th>
+                      <th>Haydovchi</th>
+                      <th>Chiqargan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentChiqimItems.map((item) => (
+                      <tr key={item.id}>
+                        <td className="ui-muted">{formatDateTime(item.dispatched_at)}</td>
+                        <td>
+                          <div className="ui-cell">
+                            <strong>{item.name}</strong>
+                            {item.model && <small>{item.model}</small>}
+                          </div>
+                        </td>
+                        <td>
+                          #{item.zayavka_id} {item.zayavka_name || ''}
+                        </td>
+                        <td className="ui-num">
+                          {item.dispatched_quantity} <span className="ui-muted">{item.measurement_unit || ''}</span>
+                        </td>
+                        <td className="ui-num">{item.balance_after || 0}</td>
+                        <td>{item.recipient_name || '—'}</td>
+                        <td>{item.dispatch_car_number ? <Plate>{item.dispatch_car_number}</Plate> : '—'}</td>
+                        <td>
+                          <div className="ui-cell">
+                            <span>{item.driver_name || '—'}</span>
+                            {item.driver_phone && <small>{item.driver_phone}</small>}
+                          </div>
+                        </td>
+                        <td>{item.dispatched_by || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </Split>
+      </form>
+    </Page>
   )
 }
 

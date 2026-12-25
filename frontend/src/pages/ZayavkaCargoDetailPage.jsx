@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { fetchZayavkaCargoDetail } from '../services/api'
 import { formatDateTime, getCargoLocationLabel, getRequestErrorState } from '../utils/formatters'
-import {
-  getExceptionCodeLabel,
-  getExceptionStatusLabel,
-} from '../utils/warehouseExceptions'
+import { getExceptionCodeLabel, getExceptionStatusLabel } from '../utils/warehouseExceptions'
+import { Badge, Banner, Card, EmptyState, InfoGrid, Page, PageHeader, Plate, Skeleton } from '../ui'
 
 const TRANSFER_STATUS_LABELS = {
   in_transit: "Yo'lda",
@@ -24,45 +22,38 @@ function formatQty(value) {
   return value
 }
 
-function ExceptionCards({ exceptions }) {
-  if (!exceptions?.length) {
-    return <p className="content-message">Muammo yo&apos;q</p>
-  }
+function ExceptionTable({ exceptions }) {
+  if (!exceptions?.length) return <EmptyState>Muammo yo&apos;q</EmptyState>
   return (
-    <div className="exception-detail-list">
-      {exceptions.map((exception) => (
-        <article
-          key={exception.id}
-          className={`exception-detail-card${
-            exception.status !== 'resolved' ? '' : ' exception-detail-card--resolved'
-          }`}
-        >
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Turi</span>
-            <strong>{getExceptionCodeLabel(exception.exception_code)}</strong>
-          </div>
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Miqdor</span>
-            <strong>{exception.quantity}</strong>
-          </div>
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Status</span>
-            <strong>{getExceptionStatusLabel(exception.status)}</strong>
-          </div>
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Ombor</span>
-            <span>{exception.warehouse_name || '-'}</span>
-          </div>
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Izoh</span>
-            <span>{exception.comment || '-'}</span>
-          </div>
-          <div className="exception-detail-card__row">
-            <span className="exception-detail-card__label">Qachon</span>
-            <span>{formatDateTime(exception.created_at)}</span>
-          </div>
-        </article>
-      ))}
+    <div className="ui-table-wrap">
+      <table className="ui-table">
+        <thead>
+          <tr>
+            <th>Turi</th>
+            <th className="ui-num">Miqdor</th>
+            <th>Status</th>
+            <th>Ombor</th>
+            <th>Izoh</th>
+            <th>Qachon</th>
+          </tr>
+        </thead>
+        <tbody>
+          {exceptions.map((exception) => (
+            <tr key={exception.id} className={exception.status !== 'resolved' ? 'is-issue' : undefined}>
+              <td>{getExceptionCodeLabel(exception.exception_code)}</td>
+              <td className="ui-num">{exception.quantity}</td>
+              <td>
+                <Badge tone={exception.status === 'resolved' ? 'success' : 'danger'}>
+                  {getExceptionStatusLabel(exception.status)}
+                </Badge>
+              </td>
+              <td>{exception.warehouse_name || '—'}</td>
+              <td>{exception.comment || '—'}</td>
+              <td className="ui-muted">{formatDateTime(exception.created_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -70,10 +61,9 @@ function ExceptionCards({ exceptions }) {
 function WarehouseSection({ title, section }) {
   if (!section) {
     return (
-      <section className="cargo-detail-panel">
-        <h3>{title}</h3>
-        <p className="content-message">Ma&apos;lumot yo&apos;q</p>
-      </section>
+      <Card title={title}>
+        <EmptyState>Ma&apos;lumot yo&apos;q</EmptyState>
+      </Card>
     )
   }
 
@@ -84,93 +74,51 @@ function WarehouseSection({ title, section }) {
   const exceptions = section.exceptions || []
 
   return (
-    <section className="cargo-detail-panel">
-      <div className="cargo-detail-panel__header">
-        <h3>{title}</h3>
-        <span className="cargo-detail-panel__badge">{warehouse.name || 'Ombor'}</span>
-      </div>
-
-      <div className="info-grid info-grid--compact">
-        <article className="info-item">
-          <span className="info-item__label">Ombor</span>
-          <span className="info-item__value">{warehouse.name || '-'}</span>
-        </article>
-        {balance && (
-          <>
-            <article className="info-item">
-              <span className="info-item__label">Balans</span>
-              <span className="info-item__value">
-                {formatQty(balance.quantity)} {balance.measurement_unit || ''}
-              </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Mavjud</span>
-              <span className="info-item__value">{formatQty(balance.available_quantity)}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Status</span>
-              <span className="info-item__value">
-                {BALANCE_STATUS_LABELS[balance.status] || balance.status}
-              </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Kelgan</span>
-              <span className="info-item__value">{formatDateTime(balance.created_at)}</span>
-            </article>
-          </>
-        )}
-      </div>
-
-      {transfers.length > 0 && (
-        <div className="cargo-detail-block">
-          <h4>Transfer / haydovchi</h4>
-          <div className="cargo-detail-transfer-list">
-            {transfers.map((row) => (
-              <article key={`${row.transfer_id}-${row.created_at}`} className="cargo-detail-transfer">
-                <div className="cargo-detail-transfer__top">
-                  <strong>
-                    #{row.transfer_id} · {row.from_warehouse_name || '-'} →{' '}
-                    {row.to_warehouse_name || '-'}
-                  </strong>
-                  <span>{TRANSFER_STATUS_LABELS[row.status] || row.status}</span>
-                </div>
-                <div className="cargo-detail-transfer__grid">
-                  <span>Mashina: {row.car_number || '-'}</span>
-                  <span>Haydovchi: {row.driver_name || '-'}</span>
-                  <span>Sana: {row.loading_date || '-'}</span>
-                  <span>
-                    Ortilgan/Qabul: {formatQty(row.shipped_quantity)}/
-                    {formatQty(row.accepted_quantity)}
-                  </span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
+    <Card title={title} actions={warehouse.name && <span className="ui-chip">{warehouse.name}</span>}>
+      {balance && (
+        <InfoGrid
+          items={[
+            { label: 'Balans', value: `${formatQty(balance.quantity)} ${balance.measurement_unit || ''}` },
+            { label: 'Mavjud', value: formatQty(balance.available_quantity) },
+            { label: 'Status', value: BALANCE_STATUS_LABELS[balance.status] || balance.status },
+            { label: 'Kelgan', value: formatDateTime(balance.created_at) },
+          ]}
+        />
       )}
 
-      {kirimHistory.length > 0 && (
-        <div className="cargo-detail-block">
-          <h4>Kirim tarixi</h4>
-          <div className="table-wrap">
-            <table className="data-table data-table--compact">
+      {transfers.length > 0 && (
+        <div className="ui-stack">
+          <span className="ui-section-label">Transfer / haydovchi</span>
+          <div className="ui-table-wrap">
+            <table className="ui-table">
               <thead>
                 <tr>
-                  <th>Qachon</th>
-                  <th>Kelgan</th>
-                  <th>Qabul</th>
-                  <th>Rad</th>
-                  <th>Qabul qilgan</th>
+                  <th>Transfer</th>
+                  <th>Mashina</th>
+                  <th>Haydovchi</th>
+                  <th>Sana</th>
+                  <th className="ui-num">Ortilgan / qabul</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {kirimHistory.map((row) => (
-                  <tr key={row.id}>
-                    <td>{formatDateTime(row.accepted_at)}</td>
-                    <td>{formatQty(row.received_quantity ?? row.quantity)}</td>
-                    <td>{formatQty(row.accepted_quantity ?? row.quantity)}</td>
-                    <td>{formatQty(row.rejected_quantity)}</td>
-                    <td>{row.accepted_by || '-'}</td>
+                {transfers.map((row) => (
+                  <tr key={`${row.transfer_id}-${row.created_at}`}>
+                    <td>
+                      #{row.transfer_id} · {row.from_warehouse_name || '—'} <span className="ui-arrow">→</span>{' '}
+                      {row.to_warehouse_name || '—'}
+                    </td>
+                    <td>{row.car_number ? <Plate>{row.car_number}</Plate> : '—'}</td>
+                    <td>{row.driver_name || '—'}</td>
+                    <td className="ui-muted">{row.loading_date || '—'}</td>
+                    <td className="ui-num">
+                      {formatQty(row.shipped_quantity)} / {formatQty(row.accepted_quantity)}
+                    </td>
+                    <td>
+                      <Badge tone={row.status === 'received' ? 'success' : 'info'}>
+                        {TRANSFER_STATUS_LABELS[row.status] || row.status}
+                      </Badge>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -179,11 +127,43 @@ function WarehouseSection({ title, section }) {
         </div>
       )}
 
-      <div className="cargo-detail-block">
-        <h4>Muammolar</h4>
-        <ExceptionCards exceptions={exceptions} />
-      </div>
-    </section>
+      {kirimHistory.length > 0 && (
+        <div className="ui-stack">
+          <span className="ui-section-label">Kirim tarixi</span>
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Qachon</th>
+                  <th className="ui-num">Kelgan</th>
+                  <th className="ui-num">Qabul</th>
+                  <th className="ui-num">Rad</th>
+                  <th>Qabul qilgan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kirimHistory.map((row) => (
+                  <tr key={row.id}>
+                    <td className="ui-muted">{formatDateTime(row.accepted_at)}</td>
+                    <td className="ui-num">{formatQty(row.received_quantity ?? row.quantity)}</td>
+                    <td className="ui-num">{formatQty(row.accepted_quantity ?? row.quantity)}</td>
+                    <td className="ui-num">{formatQty(row.rejected_quantity)}</td>
+                    <td>{row.accepted_by || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {exceptions.length > 0 && (
+        <div className="ui-stack">
+          <span className="ui-section-label">Muammolar</span>
+          <ExceptionTable exceptions={exceptions} />
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -216,86 +196,65 @@ function ZayavkaCargoDetailPage() {
 
   const cargo = detail?.cargo_item
   const tracking = detail?.tracking
+  const back = { to: `/zayavka/${id}`, label: `Zayavka #${id}` }
 
   return (
-    <section className="content-card content-card--fill zayavka-cargo-detail-page">
-      <div className="content-card__header">
-        <Link to={`/zayavka/${id}`} className="back-link">
-          ← Zayavkaga qaytish
-        </Link>
-        <h1>
-          {cargo ? cargo.name : 'Yuk tafsiloti'}
-          {cargo?.model ? ` · ${cargo.model}` : ''}
-        </h1>
-        {cargo && (
-          <p>
-            Zayavka #{id} · {getCargoLocationLabel(cargo.location_status)} ·{' '}
-            {formatQty(cargo.quantity)} {cargo.measurement_unit || ''}
-            {cargo.batch ? ` · Batch ${cargo.batch}` : ''}
-            {` · ${formatQty(cargo.weight)} kg · ${formatQty(cargo.volume_m3)} m³`}
-          </p>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        back={back}
+        title={cargo ? `${cargo.name}${cargo.model ? ` · ${cargo.model}` : ''}` : 'Yuk tafsiloti'}
+        badges={cargo && <Badge tone="info">{getCargoLocationLabel(cargo.location_status)}</Badge>}
+        subtitle={
+          cargo &&
+          `${formatQty(cargo.quantity)} ${cargo.measurement_unit || ''}${cargo.batch ? ` · Izoh ${cargo.batch}` : ''} · ${formatQty(cargo.weight)} kg · ${formatQty(cargo.volume_m3)} m³`
+        }
+      />
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && (loadState === 'not-found' || (!loadState && !cargo)) && (
-        <p className="content-message">Yuk topilmadi</p>
-      )}
+      {loading && <Skeleton rows={4} />}
+      {!loading && (loadState === 'not-found' || (!loadState && !cargo)) && <EmptyState>Yuk topilmadi</EmptyState>}
       {!loading && loadState === 'error' && (
-        <p className="content-error" role="alert">
+        <Banner tone="danger" role="alert">
           Yuk ma&apos;lumotlarini yuklab bo&apos;lmadi
-        </p>
+        </Banner>
       )}
 
       {!loading && cargo && (
-        <div className="cargo-detail-body">
-          <section className="cargo-detail-panel cargo-detail-panel--tracking">
-            <h3>Ortilish (tracking)</h3>
-            {!tracking && <p className="content-message">Tracking ma&apos;lumoti yo&apos;q</p>}
-            {tracking && (
-              <div className="info-grid info-grid--compact">
-                <article className="info-item">
-                  <span className="info-item__label">Tracking</span>
-                  <span className="info-item__value">
-                    <Link to={`/tracking/${tracking.id}`}>#{tracking.id}</Link>
-                  </span>
-                </article>
-                <article className="info-item">
-                  <span className="info-item__label">Qachon ortilgan</span>
-                  <span className="info-item__value">{tracking.loading_date || '-'}</span>
-                </article>
-                <article className="info-item">
-                  <span className="info-item__label">Mashina</span>
-                  <span className="info-item__value">{tracking.car_number || '-'}</span>
-                </article>
-                <article className="info-item">
-                  <span className="info-item__label">Agent</span>
-                  <span className="info-item__value">{tracking.agent_name || '-'}</span>
-                </article>
-                <article className="info-item">
-                  <span className="info-item__label">Yo&apos;nalish ombori</span>
-                  <span className="info-item__value">{tracking.warehouse_name || '-'}</span>
-                </article>
-                <article className="info-item">
-                  <span className="info-item__label">Ortilgan miqdor</span>
-                  <span className="info-item__value">{formatQty(tracking.shipped_quantity)}</span>
-                </article>
-              </div>
+        <>
+          <Card title="Ortilish (tracking)" icon="🚚">
+            {!tracking ? (
+              <EmptyState>Tracking ma&apos;lumoti yo&apos;q</EmptyState>
+            ) : (
+              <InfoGrid
+                items={[
+                  {
+                    label: 'Tracking',
+                    value: (
+                      <Link to={`/tracking/${tracking.id}`} className="ui-link">
+                        #{tracking.id}
+                      </Link>
+                    ),
+                  },
+                  { label: 'Ortilgan sana', value: tracking.loading_date || '—' },
+                  { label: 'Mashina', value: tracking.car_number ? <Plate>{tracking.car_number}</Plate> : '—' },
+                  { label: 'Agent', value: tracking.agent_name || '—' },
+                  { label: "Yo'nalish ombori", value: tracking.warehouse_name || '—' },
+                  { label: 'Ortilgan miqdor', value: formatQty(tracking.shipped_quantity) },
+                ]}
+              />
             )}
-          </section>
+          </Card>
 
-          <div className="cargo-detail-columns">
+          <div className="ui-cols-2">
             <WarehouseSection title="Tashqi ombor" section={detail?.tashqi} />
             <WarehouseSection title="Ichki ombor" section={detail?.ichki} />
           </div>
 
-          <section className="cargo-detail-panel">
-            <h3>Barcha muammolar</h3>
-            <ExceptionCards exceptions={detail?.exceptions || []} />
-          </section>
-        </div>
+          <Card title="Barcha muammolar" icon="⚠" count={(detail?.exceptions || []).length}>
+            <ExceptionTable exceptions={detail?.exceptions || []} />
+          </Card>
+        </>
       )}
-    </section>
+    </Page>
   )
 }
 

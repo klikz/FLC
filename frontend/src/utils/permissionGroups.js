@@ -5,6 +5,7 @@ const GROUP_ORDER = [
   'ombor',
   'zayavka',
   'sozlamalar',
+  'gps',
   'admin',
   'boshqa',
 ]
@@ -16,6 +17,7 @@ const GROUP_TITLES = {
   ombor: 'Ombor',
   zayavka: 'Zayavka / Tracking',
   sozlamalar: 'Sozlamalar',
+  gps: 'GPS qurilmalar',
   admin: 'Admin',
   boshqa: 'Boshqa',
 }
@@ -51,6 +53,7 @@ function groupKeyForRoute(route = '') {
   ) {
     return 'sozlamalar'
   }
+  if (route.startsWith('/api/gps')) return 'gps'
   if (route.startsWith('/api/admin')) return 'admin'
   return 'boshqa'
 }

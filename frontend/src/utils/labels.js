@@ -31,6 +31,34 @@ export function emptyCargoItem(measurementUnitId = '') {
   }
 }
 
+/** Qatorda kamida bitta maydon to'ldirilganmi. */
+export function isFilledCargoRow(item) {
+  return Boolean(
+    item.name.trim() ||
+      item.model.trim() ||
+      item.quantity !== '' ||
+      item.weight !== '' ||
+      item.volume_m3 !== '' ||
+      item.batch.trim(),
+  )
+}
+
+/** To'ldirilgan, lekin majburiy maydonlari to'liq bo'lmagan qator. */
+export function isInvalidCargoRow(item) {
+  if (!isFilledCargoRow(item)) return false
+  return (
+    !item.name.trim() ||
+    item.quantity === '' ||
+    Number(item.quantity) <= 0 ||
+    item.weight === '' ||
+    Number(item.weight) < 0 ||
+    item.volume_m3 === '' ||
+    Number(item.volume_m3) < 0 ||
+    item.measurement_unit_id === '' ||
+    Number(item.measurement_unit_id) <= 0
+  )
+}
+
 /** Prefer "Dona (dona)" as the default measurement unit. */
 export function defaultMeasurementUnitId(units = []) {
   const match = units.find((unit) => {

@@ -1,56 +1,64 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import Logo from './Logo'
+import ThemeToggle from './ThemeToggle'
+import { NAV_SECTIONS, isSectionActive } from './navConfig'
 import { useAuth } from '../contexts/AuthContext'
 import { fetchZayavkaAlerts } from '../services/api'
+import { roleLabels } from '../utils/labels'
+
+function MenuItem({ item, badges, onNavigate }) {
+  const badge = item.badge ? badges[item.badge] : 0
+  return (
+    <NavLink to={item.to} className={({ isActive }) => `ui-menu__item${isActive ? ' is-active' : ''}`} onClick={onNavigate}>
+      {item.icon && (
+        <span className="ui-menu__icon" aria-hidden="true">
+          {item.icon}
+        </span>
+      )}
+      <span className="ui-menu__text">
+        <span>{item.label}</span>
+        {item.hint && <small>{item.hint}</small>}
+      </span>
+      {badge > 0 && <span className="ui-menu__badge">{badge}</span>}
+    </NavLink>
+  )
+}
+
+function MenuColumns({ section, badges, onNavigate }) {
+  return (
+    <div className={`ui-menu__columns ui-menu__columns--${section.columns.length}`}>
+      {section.columns.map((column, index) => (
+        <div key={column.title || index} className="ui-menu__column">
+          {column.title && <span className="ui-menu__heading">{column.title}</span>}
+          {column.items.map((item) => (
+            <MenuItem key={item.to} item={item} badges={badges} onNavigate={onNavigate} />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function Navbar() {
   const { logout, isAdmin, user } = useAuth()
   const location = useLocation()
   const [openMenu, setOpenMenu] = useState(null)
-  const [openOmborSubmenu, setOpenOmborSubmenu] = useState(null)
+  const [mobileOpen, setMobileOpen] = useState(false)
   const [alertCount, setAlertCount] = useState(0)
-  const zayavkaRef = useRef(null)
-  const trackingRef = useRef(null)
-  const omborRef = useRef(null)
-  const toolsRef = useRef(null)
-  const reportRef = useRef(null)
-  const moliyaRef = useRef(null)
-  const adminRef = useRef(null)
+  const navRef = useRef(null)
 
-  const isTashqiOmborActive =
-    location.pathname.startsWith('/ombor/kirim-yaratish') ||
-    location.pathname.startsWith('/ombor/chiqim-ichki') ||
-    location.pathname === '/ombor/balans' ||
-    location.pathname.startsWith('/ombor/balans/') ||
-    location.pathname === '/ombor/muammolar'
-
-  const isXitoyTranzitActive = location.pathname.startsWith('/ombor/xitoy-tranzit')
-
-  const isIchkiOmborActive = location.pathname.startsWith('/ombor/ichki')
-
-  useEffect(() => {
-    if (openMenu === 'ombor') {
-      if (isTashqiOmborActive) {
-        setOpenOmborSubmenu('tashqi')
-      } else if (isIchkiOmborActive) {
-        setOpenOmborSubmenu('ichki')
-      }
-    }
-  }, [openMenu, isTashqiOmborActive, isIchkiOmborActive])
+  const sections = NAV_SECTIONS.filter((section) => !section.adminOnly || isAdmin)
+  const badges = { alerts: alertCount }
 
   useEffect(() => {
     let active = true
     async function loadAlerts() {
       try {
         const data = await fetchZayavkaAlerts()
-        if (active) {
-          setAlertCount(Number(data?.summary?.total) || 0)
-        }
+        if (active) setAlertCount(Number(data?.summary?.total) || 0)
       } catch {
-        if (active) {
-          setAlertCount(0)
-        }
+        if (active) setAlertCount(0)
       }
     }
     loadAlerts()
@@ -61,519 +69,150 @@ function Navbar() {
     }
   }, [location.pathname])
 
+  // Sahifa o'zgarsa menyular yopiladi
   useEffect(() => {
-    function handleClickOutside(event) {
-      const insideZayavka = zayavkaRef.current?.contains(event.target)
-      const insideTracking = trackingRef.current?.contains(event.target)
-      const insideOmbor = omborRef.current?.contains(event.target)
-      const insideTools = toolsRef.current?.contains(event.target)
-      const insideReport = reportRef.current?.contains(event.target)
-      const insideMoliya = moliyaRef.current?.contains(event.target)
-      const insideAdmin = adminRef.current?.contains(event.target)
-      if (
-        !insideZayavka &&
-        !insideTracking &&
-        !insideOmbor &&
-        !insideTools &&
-        !insideReport &&
-        !insideMoliya &&
-        !insideAdmin
-      ) {
+    setOpenMenu(null)
+    setMobileOpen(false)
+  }, [location.pathname])
+
+  useEffect(() => {
+    const onPointerDown = (event) => {
+      if (!navRef.current?.contains(event.target)) {
         setOpenMenu(null)
-        setOpenOmborSubmenu(null)
+        setMobileOpen(false)
       }
     }
-
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpenMenu(null)
+        setMobileOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [])
 
+  const toggle = (key) => setOpenMenu((current) => (current === key ? null : key))
+  const close = () => {
+    setOpenMenu(null)
+    setMobileOpen(false)
+  }
+
   return (
-    <header className="app-navbar">
-      <div className="app-navbar__inner">
-        <Link to="/" className="app-navbar__brand">
-          <Logo variant="header" />
+    <header className="ui-nav" ref={navRef}>
+      <div className="ui-nav__inner">
+        <button
+          type="button"
+          className="ui-nav__burger"
+          aria-label="Menyu"
+          aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen((value) => !value)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
+
+        <Link to="/" className="ui-nav__brand" aria-label="Bosh sahifa">
+          <Logo />
         </Link>
 
-        <nav className="app-navbar__menu">
-          <div className="nav-dropdown" ref={zayavkaRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'zayavka' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((current) => (current === 'zayavka' ? null : 'zayavka'))}
-            >
-              Zayavka
-              {alertCount > 0 && <span className="nav-dropdown__badge">{alertCount}</span>}
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'zayavka' && (
-              <div className="nav-dropdown__menu">
-                <NavLink
-                  to="/zayavka/yaratish"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
+        <nav className="ui-nav__menu" aria-label="Asosiy menyu">
+          {sections.map((section) => {
+            const open = openMenu === section.key
+            const current = isSectionActive(section, location.pathname)
+            const badge = section.badge ? badges[section.badge] : 0
+            return (
+              <div key={section.key} className="ui-menu">
+                <button
+                  type="button"
+                  className={`ui-menu__toggle${open ? ' is-open' : ''}${current ? ' is-current' : ''}`}
+                  aria-expanded={open}
+                  aria-haspopup="true"
+                  onClick={() => toggle(section.key)}
                 >
-                  Yaratish
-                </NavLink>
-                <NavLink
-                  to="/zayavka/royhat"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Ro&apos;yxat
-                </NavLink>
-                <NavLink
-                  to="/zayavka/alerts"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Alerts
-                  {alertCount > 0 && (
-                    <span className="nav-dropdown__item-badge">{alertCount}</span>
-                  )}
-                </NavLink>
+                  <span className="ui-menu__toggle-icon" aria-hidden="true">
+                    {section.icon}
+                  </span>
+                  {section.label}
+                  {badge > 0 && <span className="ui-menu__badge">{badge}</span>}
+                  <span className="ui-menu__arrow" aria-hidden="true" />
+                </button>
+                {open && (
+                  <div className={`ui-menu__panel${section.align === 'right' ? ' ui-menu__panel--right' : ''}`}>
+                    <MenuColumns section={section} badges={badges} onNavigate={close} />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown" ref={trackingRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'tracking' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((current) => (current === 'tracking' ? null : 'tracking'))}
-            >
-              Yuklash
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'tracking' && (
-              <div className="nav-dropdown__menu">
-                <NavLink
-                  to="/tracking/yaratish"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Yuk ortish
-                </NavLink>
-                <NavLink
-                  to="/tracking/royhat"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Yuklar ro&apos;yxati
-                </NavLink>
-              </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown" ref={omborRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'ombor' ? 'is-open' : ''}`}
-              onClick={() => {
-                setOpenMenu((current) => {
-                  if (current === 'ombor') {
-                    setOpenOmborSubmenu(null)
-                    return null
-                  }
-                  return 'ombor'
-                })
-              }}
-            >
-              Ombor
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'ombor' && (
-              <div className="nav-dropdown__menu">
-                <div className="nav-dropdown__submenu">
-                  <button
-                    type="button"
-                    className={`nav-dropdown__item nav-dropdown__item--submenu ${
-                      openOmborSubmenu === 'tashqi' || isTashqiOmborActive ? 'is-open' : ''
-                    }`}
-                    onClick={() =>
-                      setOpenOmborSubmenu((current) => (current === 'tashqi' ? null : 'tashqi'))
-                    }
-                  >
-                    Tashqi ombor
-                    <span className="nav-dropdown__arrow nav-dropdown__arrow--right" />
-                  </button>
-                  {openOmborSubmenu === 'tashqi' && (
-                    <div className="nav-dropdown__menu nav-dropdown__menu--nested">
-                      <NavLink
-                        to="/ombor/kirim-yaratish"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Kirim
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/chiqim-ichki"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Yuklash
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/balans"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Balans
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/muammolar"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Muammolar
-                      </NavLink>
-                    </div>
-                  )}
-                </div>
-                <NavLink
-                  to="/ombor/xitoy-tranzit"
-                  className={() =>
-                    `nav-dropdown__item ${isXitoyTranzitActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => {
-                    setOpenMenu(null)
-                    setOpenOmborSubmenu(null)
-                  }}
-                >
-                  Xitoy-tranzit
-                </NavLink>
-                <div className="nav-dropdown__submenu">
-                  <button
-                    type="button"
-                    className={`nav-dropdown__item nav-dropdown__item--submenu ${
-                      openOmborSubmenu === 'ichki' || isIchkiOmborActive ? 'is-open' : ''
-                    }`}
-                    onClick={() =>
-                      setOpenOmborSubmenu((current) => (current === 'ichki' ? null : 'ichki'))
-                    }
-                  >
-                    Ichki ombor
-                    <span className="nav-dropdown__arrow nav-dropdown__arrow--right" />
-                  </button>
-                  {openOmborSubmenu === 'ichki' && (
-                    <div className="nav-dropdown__menu nav-dropdown__menu--nested">
-                      <NavLink
-                        to="/ombor/ichki/kirim"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Kirim
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/ichki/chiqim"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Chiqim
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/ichki/balans"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Balans
-                      </NavLink>
-                      <NavLink
-                        to="/ombor/ichki/muammolar"
-                        className={({ isActive }) =>
-                          `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                        }
-                        onClick={() => {
-                          setOpenMenu(null)
-                          setOpenOmborSubmenu(null)
-                        }}
-                      >
-                        Muammolar
-                      </NavLink>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown" ref={reportRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'report' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((current) => (current === 'report' ? null : 'report'))}
-            >
-              Hisobot
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'report' && (
-              <div className="nav-dropdown__menu">
-                <NavLink
-                  to="/hisobot/agentlar"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Agentlar
-                </NavLink>
-              </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown" ref={moliyaRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'moliya' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((current) => (current === 'moliya' ? null : 'moliya'))}
-            >
-              Moliya
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'moliya' && (
-              <div className="nav-dropdown__menu">
-                <NavLink
-                  to="/moliya/kirim"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Kirim
-                </NavLink>
-                <NavLink
-                  to="/moliya/chiqim"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Agent
-                </NavLink>
-                <NavLink
-                  to="/moliya/ombor"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Ombor
-                </NavLink>
-              </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown" ref={toolsRef}>
-            <button
-              type="button"
-              className={`nav-dropdown__toggle ${openMenu === 'tools' ? 'is-open' : ''}`}
-              onClick={() => setOpenMenu((current) => (current === 'tools' ? null : 'tools'))}
-            >
-              Tools
-              <span className="nav-dropdown__arrow" />
-            </button>
-
-            {openMenu === 'tools' && (
-              <div className="nav-dropdown__menu">
-                <NavLink
-                  to="/tools/yur-turlari"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Yuk turlari
-                </NavLink>
-                <NavLink
-                  to="/tools/olchov-birliklari"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  O&apos;lchov birliklari
-                </NavLink>
-                <NavLink
-                  to="/tools/yetkazib-beruvchi"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Yetkazib beruvchi
-                </NavLink>
-                <NavLink
-                  to="/tools/qabul-qiluvchi"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Qabul qiluvchi
-                </NavLink>
-                <NavLink
-                  to="/tools/zayavka-statuslari"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Zayavka statuslari
-                </NavLink>
-                <NavLink
-                  to="/tools/tashqi-omborlar"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Tashqi omborlar
-                </NavLink>
-                <NavLink
-                  to="/tools/ichki-omborlar"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Ichki omborlar
-                </NavLink>
-                <NavLink
-                  to="/tools/agentlar"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Agentlar ro&apos;yxati
-                </NavLink>
-                <NavLink
-                  to="/tools/regionlar"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Region ro&apos;yxati
-                </NavLink>
-                <NavLink
-                  to="/tools/xitoy-yuk-mashinasi"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Xitoy Yuk Mashinasi
-                </NavLink>
-                <NavLink
-                  to="/tools/uzb-yuk-mashinasi"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  Uzb Yuk Mashinasi
-                </NavLink>
-                <NavLink
-                  to="/tools/usd-kurs"
-                  className={({ isActive }) =>
-                    `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                  }
-                  onClick={() => setOpenMenu(null)}
-                >
-                  USD kursi
-                </NavLink>
-              </div>
-            )}
-          </div>
-
-          {isAdmin && (
-            <div className="nav-dropdown" ref={adminRef}>
-              <button
-                type="button"
-                className={`nav-dropdown__toggle ${openMenu === 'admin' ? 'is-open' : ''}`}
-                onClick={() => setOpenMenu((current) => (current === 'admin' ? null : 'admin'))}
-              >
-                Administrator
-                <span className="nav-dropdown__arrow" />
-              </button>
-
-              {openMenu === 'admin' && (
-                <div className="nav-dropdown__menu">
-                  <NavLink
-                    to="/admin/users"
-                    className={({ isActive }) =>
-                      `nav-dropdown__item ${isActive ? 'is-active' : ''}`
-                    }
-                    onClick={() => setOpenMenu(null)}
-                  >
-                    Foydalanuvchilar
-                  </NavLink>
-                </div>
-              )}
-            </div>
-          )}
+            )
+          })}
         </nav>
 
-        <div className="app-navbar__actions">
-          {user?.username && (
-            <span className="app-navbar__username">{user.username}</span>
-          )}
-          <button type="button" className="app-navbar__logout" onClick={logout}>
-            Chiqish
-          </button>
+        <div className="ui-nav__actions">
+          <ThemeToggle />
+          <div className="ui-menu">
+            <button
+              type="button"
+              className={`ui-nav__user${openMenu === 'user' ? ' is-open' : ''}`}
+              aria-expanded={openMenu === 'user'}
+              onClick={() => toggle('user')}
+            >
+              <span className="ui-nav__avatar" aria-hidden="true">
+                {(user?.username || '?').slice(0, 1)}
+              </span>
+              <span className="ui-nav__username">{user?.username}</span>
+              <span className="ui-menu__arrow" aria-hidden="true" />
+            </button>
+            {openMenu === 'user' && (
+              <div className="ui-menu__panel ui-menu__panel--right ui-menu__panel--user">
+                <div className="ui-nav__profile">
+                  <span className="ui-nav__avatar ui-nav__avatar--lg" aria-hidden="true">
+                    {(user?.username || '?').slice(0, 1)}
+                  </span>
+                  <span className="ui-menu__text">
+                    <span>{user?.username}</span>
+                    <small>{roleLabels[user?.role] || user?.role}</small>
+                  </span>
+                </div>
+                <button type="button" className="ui-menu__item ui-menu__item--danger" onClick={logout}>
+                  <span className="ui-menu__icon" aria-hidden="true">
+                    ⎋
+                  </span>
+                  <span className="ui-menu__text">
+                    <span>Chiqish</span>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {mobileOpen && (
+        <nav className="ui-nav__drawer" aria-label="Mobil menyu">
+          {sections.map((section) => (
+            <div key={section.key} className="ui-nav__drawer-section">
+              <span className="ui-menu__heading">
+                {section.icon} {section.label}
+              </span>
+              {section.columns.flatMap((column) =>
+                column.items.map((item) => (
+                  <MenuItem
+                    key={item.to}
+                    item={{ ...item, label: column.title ? `${column.title} · ${item.label}` : item.label, hint: undefined }}
+                    badges={badges}
+                    onNavigate={close}
+                  />
+                )),
+              )}
+            </div>
+          ))}
+        </nav>
+      )}
     </header>
   )
 }

@@ -65,6 +65,18 @@ func (r *Repo) CreateWarehouseTransfer(
 		return empty, err
 	}
 
+	_, declarantAmountUSD, declarantAmountCNY, err := moneyAmounts(request.DeclarantAmountUSD, request.DeclarantAmountCNY)
+	if err != nil {
+		return empty, err
+	}
+	declarantID := request.DeclarantAgentID
+	if declarantID < 0 {
+		return empty, ErrInvalidTransfer
+	}
+	if declarantID == 0 && (declarantAmountUSD > 0.004 || declarantAmountCNY > 0.004) {
+		return empty, ErrInvalidTransfer
+	}
+
 	uniqueLines := make([]models.WarehouseTransferLineInput, 0, len(request.Lines))
 	seenBalance := make(map[int64]struct{}, len(request.Lines))
 	var amountSumUSD, amountSumCNY float64
@@ -85,8 +97,8 @@ func (r *Repo) CreateWarehouseTransfer(
 		amountSumCNY += line.AmountCNY
 		uniqueLines = append(uniqueLines, line)
 	}
-	if !amountsMatch(amountUSD+agentAmountUSD+extraCostsUSD, amountSumUSD) ||
-		!amountsMatch(amountCNY+agentAmountCNY+extraCostsCNY, amountSumCNY) {
+	if !amountsMatch(amountUSD+agentAmountUSD+extraCostsUSD+declarantAmountUSD, amountSumUSD) ||
+		!amountsMatch(amountCNY+agentAmountCNY+extraCostsCNY+declarantAmountCNY, amountSumCNY) {
 		return empty, ErrAmountMismatch
 	}
 
@@ -114,21 +126,32 @@ func (r *Repo) CreateWarehouseTransfer(
 	if fromType != models.WarehouseTypeTashqi || toType != models.WarehouseTypeIchki {
 		return empty, ErrInvalidTransferWarehouse
 	}
-	if exists, err := r.AgentExists(ctx, agentID); err != nil {
-		return empty, err
-	} else if !exists {
-		return empty, sql.ErrNoRows
+	// Yo'lkira agent qarzi emas: agent ixtiyoriy (eski mijozlar uchun), asosiy oqim — agentsiz.
+	if agentID > 0 {
+		var agentType string
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT agent_type FROM agents WHERE id = $1 AND deleted_at IS NULL`,
+			agentID,
+		).Scan(&agentType); err != nil {
+			return empty, err
+		}
+		if agentType != models.AgentTypeTransfer {
+			return empty, ErrInvalidTransfer
+		}
 	}
-	var agentType string
-	if err := tx.QueryRowContext(
-		ctx,
-		`SELECT agent_type FROM agents WHERE id = $1 AND deleted_at IS NULL`,
-		agentID,
-	).Scan(&agentType); err != nil {
-		return empty, err
-	}
-	if agentType != models.AgentTypeTransfer {
-		return empty, ErrInvalidTransfer
+	if declarantID > 0 {
+		var declarantType string
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT agent_type FROM agents WHERE id = $1 AND deleted_at IS NULL`,
+			declarantID,
+		).Scan(&declarantType); err != nil {
+			return empty, err
+		}
+		if declarantType != models.AgentTypeTransfer {
+			return empty, ErrInvalidTransfer
+		}
 	}
 
 	type lineMeta struct {
@@ -282,8 +305,12 @@ func (r *Repo) CreateWarehouseTransfer(
 		`INSERT INTO warehouse_transfers (
 			from_warehouse_id, to_warehouse_id, agent_id, car_number, loading_date,
 			expected_arrival_date, driver_name, truck_profile, max_weight_kg, max_volume_m3,
-			amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			amount_usd, extra_costs_usd, usd_cny_rate, amount_cny, extra_costs_cny, created_by,
+			truck_id, driver_phone,
+			agent_amount_usd, agent_amount_cny, agent_currency,
+			declarant_agent_id, declarant_amount_usd, declarant_amount_cny, gps_device
+		) VALUES ($1, $2, NULLIF($3, 0), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NULLIF($17, 0), $18,
+			$19, $20, $21, NULLIF($22, 0), $23, $24, $25)
 		RETURNING id`,
 		fromID,
 		toID,
@@ -301,6 +328,15 @@ func (r *Repo) CreateWarehouseTransfer(
 		amountCNY,
 		extraCostsCNY,
 		createdBy,
+		request.TruckID,
+		strings.TrimSpace(request.DriverPhone),
+		agentAmountUSD,
+		agentAmountCNY,
+		agentCur,
+		declarantID,
+		declarantAmountUSD,
+		declarantAmountCNY,
+		strings.TrimSpace(request.GPSDevice),
 	).Scan(&transferID); err != nil {
 		return empty, err
 	}
@@ -433,23 +469,30 @@ func (r *Repo) CreateWarehouseTransfer(
 		}
 	}
 
-	// Agent xarajati + qo'shimcha → bitta agent_ledger (unique transfer_charge).
-	agentLedgerUSD := roundMoney(agentAmountUSD + extraCostsUSD)
-	agentLedgerCNY := roundMoney(agentAmountCNY + extraCostsCNY)
-	if agentLedgerUSD > 0.004 || agentLedgerCNY > 0.004 {
-		agentLedgerCur := CurrencyUSD
-		if agentLedgerCNY > 0.004 && agentLedgerUSD <= 0.004 {
-			agentLedgerCur = CurrencyCNY
+	// Yo'lkira (furalarga) va qo'shimcha to'lov agent qarzi emas: mijoz balansidan
+	// to'g'ridan-to'g'ri ayriladi, tranzaksiyada fura raqami va sabab ko'rinadi.
+	if err := r.chargeTransferFreightToReceiversTx(
+		ctx, tx, transferID, carNumber, createdBy,
+		agentAmountUSD, agentAmountCNY, extraCostsUSD, extraCostsCNY, "",
+	); err != nil {
+		return empty, err
+	}
+
+	// Tamojenniy deklarant to'lovi: deklarant agentining agent_ledger qarziga.
+	if declarantID > 0 && (declarantAmountUSD > 0.004 || declarantAmountCNY > 0.004) {
+		declarantCur := CurrencyUSD
+		if declarantAmountCNY > 0.004 && declarantAmountUSD <= 0.004 {
+			declarantCur = CurrencyCNY
 		}
 		if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
-			AgentID:             agentID,
+			AgentID:             declarantID,
 			EntryType:           models.AgentLedgerEntryTypeTransferCharge,
 			Direction:           models.AgentLedgerDirectionPlus,
-			Currency:            agentLedgerCur,
-			AmountUSD:           agentLedgerUSD,
-			AmountCNY:           agentLedgerCNY,
+			Currency:            declarantCur,
+			AmountUSD:           declarantAmountUSD,
+			AmountCNY:           declarantAmountCNY,
 			WarehouseTransferID: transferID,
-			Comment:             carNumber,
+			Comment:             carNumber + " (deklarant)",
 			CreatedBy:           createdBy,
 		}); err != nil {
 			return empty, err
@@ -458,6 +501,10 @@ func (r *Repo) CreateWarehouseTransfer(
 	_ = agentCur
 	_ = extraCur
 	_ = omborCur
+
+	if err := startGpsAssignmentTx(ctx, tx, request.GPSDevice, models.TruckTripKindTransfer, transferID); err != nil {
+		return empty, err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return empty, err
@@ -481,11 +528,15 @@ func (r *Repo) GetWarehouseTransferByID(ctx context.Context, id int64) (models.W
 		        COALESCE(t.max_weight_kg, 0), COALESCE(t.max_volume_m3, 0),
 		        COALESCE(t.amount_usd, 0), COALESCE(t.extra_costs_usd, 0),
 		        COALESCE(t.usd_cny_rate, 0), COALESCE(t.amount_cny, 0), COALESCE(t.extra_costs_cny, 0),
-		        t.status, COALESCE(t.created_by, 0), t.created_at
+		        t.status, COALESCE(t.created_by, 0), t.created_at,
+		        COALESCE(t.declarant_agent_id, 0), COALESCE(da.name, ''),
+		        COALESCE(t.declarant_amount_usd, 0), COALESCE(t.declarant_amount_cny, 0),
+		        COALESCE(t.agent_amount_usd, 0), COALESCE(t.agent_amount_cny, 0), COALESCE(t.gps_device, '')
 		 FROM warehouse_transfers t
 		 LEFT JOIN warehouses fw ON fw.id = t.from_warehouse_id
 		 LEFT JOIN warehouses tw ON tw.id = t.to_warehouse_id
 		 LEFT JOIN agents a ON a.id = t.agent_id
+		 LEFT JOIN agents da ON da.id = t.declarant_agent_id
 		 WHERE t.id = $1`,
 		id,
 	).Scan(
@@ -511,6 +562,13 @@ func (r *Repo) GetWarehouseTransferByID(ctx context.Context, id int64) (models.W
 		&item.Status,
 		&item.CreatedBy,
 		&createdAt,
+		&item.DeclarantAgentID,
+		&item.DeclarantAgentName,
+		&item.DeclarantAmountUSD,
+		&item.DeclarantAmountCNY,
+		&item.AgentAmountUSD,
+		&item.AgentAmountCNY,
+		&item.GPSDevice,
 	)
 	if err != nil {
 		return item, err
@@ -578,12 +636,14 @@ func (r *Repo) AddWarehouseTransferExtraCost(
 	ctx context.Context,
 	transferID int64,
 	amountUSD float64,
+	amountCNY float64,
 	comment string,
 	createdBy int64,
 ) (models.WarehouseTransfer, error) {
 	amountUSD = roundMoney(amountUSD)
+	amountCNY = roundMoney(amountCNY)
 	comment = strings.TrimSpace(comment)
-	if amountUSD <= 0 || comment == "" {
+	if amountUSD < 0 || amountCNY < 0 || (amountUSD <= 0 && amountCNY <= 0) || comment == "" {
 		return models.WarehouseTransfer{}, ErrInvalidTransfer
 	}
 
@@ -603,20 +663,28 @@ func (r *Repo) AddWarehouseTransferExtraCost(
 	var usdCnyRate float64
 	var maxWeightKg float64
 	var maxVolumeM3 float64
-	var fromWarehouseID int64
+	var chargeWarehouseID int64
 	var carNumber string
+	var declarantID int64
+	var declarantUSD, declarantCNY float64
 	err = tx.QueryRowContext(
 		ctx,
 		`SELECT amount_usd, extra_costs_usd, usd_cny_rate,
 		        COALESCE(max_weight_kg, 0), COALESCE(max_volume_m3, 0),
-		        COALESCE(from_warehouse_id, 0), car_number
+		        COALESCE(from_warehouse_id, 0), car_number,
+		        COALESCE(declarant_agent_id, 0), COALESCE(declarant_amount_usd, 0), COALESCE(declarant_amount_cny, 0)
 		 FROM warehouse_transfers
 		 WHERE id = $1
 		 FOR UPDATE`,
 		transferID,
-	).Scan(&freightUSD, &oldExtraUSD, &usdCnyRate, &maxWeightKg, &maxVolumeM3, &fromWarehouseID, &carNumber)
+	).Scan(&freightUSD, &oldExtraUSD, &usdCnyRate, &maxWeightKg, &maxVolumeM3, &chargeWarehouseID, &carNumber,
+		&declarantID, &declarantUSD, &declarantCNY)
 	if err != nil {
 		return models.WarehouseTransfer{}, err
+	}
+	// Qo'shimcha to'lov faqat transferdagi deklarantga yoziladi.
+	if declarantID <= 0 {
+		return models.WarehouseTransfer{}, ErrInvalidTransfer
 	}
 	locked, err := r.sourceHasActiveSettlementTx(ctx, tx, 0, transferID)
 	if err != nil {
@@ -638,7 +706,10 @@ func (r *Repo) AddWarehouseTransferExtraCost(
 		maxVolumeM3 = settings.MaxVolumeM3
 	}
 
-	entryAmountCNY := toCNY(amountUSD, usdCnyRate)
+	entryAmountCNY := amountCNY
+	if entryAmountCNY <= 0 {
+		entryAmountCNY = toCNY(amountUSD, usdCnyRate)
+	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO warehouse_transfer_extra_cost_entries (
@@ -648,23 +719,33 @@ func (r *Repo) AddWarehouseTransferExtraCost(
 		amountUSD,
 		entryAmountCNY,
 		usdCnyRate,
-		comment,
+		"Deklarant: "+comment,
 		createdBy,
 	); err != nil {
 		return models.WarehouseTransfer{}, err
 	}
 
-	extraCostsUSD := roundMoney(oldExtraUSD + amountUSD)
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE warehouse_transfers
+		 SET declarant_amount_usd = $1, declarant_amount_cny = $2
+		 WHERE id = $3`,
+		roundMoney(declarantUSD+amountUSD),
+		roundMoney(declarantCNY+entryAmountCNY),
+		transferID,
+	); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
 	if err := r.reallocateWarehouseTransferCostsTx(
 		ctx,
 		tx,
 		transferID,
 		freightUSD,
-		extraCostsUSD,
+		oldExtraUSD,
 		usdCnyRate,
 		maxWeightKg,
 		maxVolumeM3,
-		fromWarehouseID,
+		chargeWarehouseID,
 		carNumber,
 	); err != nil {
 		return models.WarehouseTransfer{}, err
@@ -685,7 +766,7 @@ func (r *Repo) reallocateWarehouseTransferCostsTx(
 	usdCnyRate float64,
 	maxWeightKg float64,
 	maxVolumeM3 float64,
-	fromWarehouseID int64,
+	chargeWarehouseID int64,
 	carNumber string,
 ) error {
 	rows, err := tx.QueryContext(
@@ -742,19 +823,19 @@ func (r *Repo) reallocateWarehouseTransferCostsTx(
 		volumes[i] = row.VolumeM3
 	}
 
-	var amountCNY, agentAmountUSD, agentAmountCNY, extraCostsCNY float64
+	var amountCNY, agentAmountUSD, agentAmountCNY, extraCostsCNY, declarantUSD, declarantCNY float64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COALESCE(amount_cny, 0), COALESCE(agent_amount_usd, 0), COALESCE(agent_amount_cny, 0),
-		        COALESCE(extra_costs_cny, 0)
+		        COALESCE(extra_costs_cny, 0), COALESCE(declarant_amount_usd, 0), COALESCE(declarant_amount_cny, 0)
 		 FROM warehouse_transfers WHERE id = $1`,
 		transferID,
-	).Scan(&amountCNY, &agentAmountUSD, &agentAmountCNY, &extraCostsCNY); err != nil {
+	).Scan(&amountCNY, &agentAmountUSD, &agentAmountCNY, &extraCostsCNY, &declarantUSD, &declarantCNY); err != nil {
 		return err
 	}
 
-	newTotalUSD := roundMoney(amountUSD + agentAmountUSD + extraCostsUSD)
+	newTotalUSD := roundMoney(amountUSD + agentAmountUSD + extraCostsUSD + declarantUSD)
 	newAmountsUSD := allocateAmountsByCW(weights, volumes, maxWeightKg, maxVolumeM3, newTotalUSD)
-	newTotalCNY := roundMoney(amountCNY + agentAmountCNY + extraCostsCNY)
+	newTotalCNY := roundMoney(amountCNY + agentAmountCNY + extraCostsCNY + declarantCNY)
 	newAmountsCNY := allocateAmountsByCW(weights, volumes, maxWeightKg, maxVolumeM3, newTotalCNY)
 
 	for i, row := range costs {
@@ -869,9 +950,9 @@ func (r *Repo) reallocateWarehouseTransferCostsTx(
 		return err
 	}
 	affected, _ := result.RowsAffected()
-	if affected == 0 && (chargeUSD > 0.004 || chargeCNY > 0.004) && fromWarehouseID > 0 {
+	if affected == 0 && (chargeUSD > 0.004 || chargeCNY > 0.004) && chargeWarehouseID > 0 {
 		if err := r.createWarehouseLedgerEntryTx(ctx, tx, models.WarehouseLedgerEntry{
-			WarehouseID:         fromWarehouseID,
+			WarehouseID:         chargeWarehouseID,
 			EntryType:           models.WarehouseLedgerEntryTypeTransferCharge,
 			Direction:           models.WarehouseLedgerDirectionPlus,
 			Currency:            whCur,
@@ -884,41 +965,37 @@ func (r *Repo) reallocateWarehouseTransferCostsTx(
 		}
 	}
 
-	agentTotalUSD := roundMoney(agentAmountUSD + extraCostsUSD)
-	agentTotalCNY := roundMoney(agentAmountCNY + extraCostsCNY)
-	if (agentTotalUSD > 0.004 || agentTotalCNY > 0.004) {
-		var agentID int64
-		_ = tx.QueryRowContext(ctx,
-			`SELECT COALESCE(agent_id, 0) FROM warehouse_transfers WHERE id = $1`, transferID,
-		).Scan(&agentID)
-		if agentID > 0 {
-			agCur := CurrencyUSD
-			if agentTotalCNY > 0.004 && agentTotalUSD <= 0.004 {
-				agCur = CurrencyCNY
-			}
-			res, err := tx.ExecContext(ctx,
-				`UPDATE agent_ledger_entries
-				 SET currency = $1, amount_usd = $2, amount_cny = $3, usd_cny_rate = 0
-				 WHERE warehouse_transfer_id = $4 AND entry_type = $5 AND voided_at IS NULL`,
-				agCur, agentTotalUSD, agentTotalCNY, transferID, models.AgentLedgerEntryTypeTransferCharge,
-			)
-			if err != nil {
+	// Deklarant to'lovi deklarant agentining qarzida (agent_ledger) aks etadi.
+	var declarantAgentID int64
+	_ = tx.QueryRowContext(ctx,
+		`SELECT COALESCE(declarant_agent_id, 0) FROM warehouse_transfers WHERE id = $1`, transferID,
+	).Scan(&declarantAgentID)
+	if declarantAgentID > 0 && (declarantUSD > 0.004 || declarantCNY > 0.004) {
+		agCur := CurrencyUSD
+		if declarantCNY > 0.004 && declarantUSD <= 0.004 {
+			agCur = CurrencyCNY
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE agent_ledger_entries
+			 SET currency = $1, amount_usd = $2, amount_cny = $3, usd_cny_rate = 0
+			 WHERE warehouse_transfer_id = $4 AND entry_type = $5 AND agent_id = $6 AND voided_at IS NULL`,
+			agCur, declarantUSD, declarantCNY, transferID, models.AgentLedgerEntryTypeTransferCharge, declarantAgentID,
+		)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
+				AgentID:             declarantAgentID,
+				EntryType:           models.AgentLedgerEntryTypeTransferCharge,
+				Direction:           models.AgentLedgerDirectionPlus,
+				Currency:            agCur,
+				AmountUSD:           declarantUSD,
+				AmountCNY:           declarantCNY,
+				WarehouseTransferID: transferID,
+				Comment:             carNumber + " (deklarant)",
+			}); err != nil {
 				return err
-			}
-			n, _ := res.RowsAffected()
-			if n == 0 {
-				if err := r.createAgentLedgerEntryTx(ctx, tx, models.AgentLedgerEntry{
-					AgentID:             agentID,
-					EntryType:           models.AgentLedgerEntryTypeTransferCharge,
-					Direction:           models.AgentLedgerDirectionPlus,
-					Currency:            agCur,
-					AmountUSD:           agentTotalUSD,
-					AmountCNY:           agentTotalCNY,
-					WarehouseTransferID: transferID,
-					Comment:             carNumber,
-				}); err != nil {
-					return err
-				}
 			}
 		}
 	}
@@ -1333,6 +1410,9 @@ func (r *Repo) AcceptWarehouseTransferKirim(
 	); err != nil {
 		return err
 	}
+	if err := markTripArrivedTx(ctx, tx, models.TruckTripKindTransfer, transferID); err != nil {
+		return err
+	}
 
 	var ichkiKirimID int64
 	if err := tx.QueryRowContext(
@@ -1575,4 +1655,194 @@ func (r *Repo) AcceptWarehouseTransferKirim(
 	}
 
 	return tx.Commit()
+}
+
+// splitByWeights: total ni og'irliklar bo'yicha bo'ladi; qoldiq oxirgisiga (yig'indi aniq saqlanadi).
+func splitByWeights(total float64, weights []float64) []float64 {
+	out := make([]float64, len(weights))
+	var sum float64
+	for _, w := range weights {
+		sum += w
+	}
+	if len(weights) == 0 || sum <= 0 {
+		return out
+	}
+	var given float64
+	for i, w := range weights {
+		if i == len(weights)-1 {
+			out[i] = roundMoney(total - given)
+			break
+		}
+		out[i] = roundMoney(total * w / sum)
+		given += out[i]
+	}
+	return out
+}
+
+// chargeTransferFreightToReceiversTx: yo'lkira va qo'shimcha to'lovni transferdagi mijozlar
+// balansidan yuk ulushi bo'yicha ayiradi (receiver_cross_settle, tomon = agent).
+func (r *Repo) chargeTransferFreightToReceiversTx(
+	ctx context.Context, tx *sql.Tx, transferID int64, carNumber string, createdBy int64,
+	freightUSD, freightCNY, extraUSD, extraCNY float64, extraNote string,
+) error {
+	if freightUSD <= 0.004 && freightCNY <= 0.004 && extraUSD <= 0.004 && extraCNY <= 0.004 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT rz.receiver_id, MIN(tl.zayavka_id), SUM(tl.amount_usd), SUM(tl.amount_cny)
+		 FROM warehouse_transfer_lines tl
+		 JOIN zayavkas rz ON rz.id = tl.zayavka_id
+		 WHERE tl.transfer_id = $1 AND rz.receiver_id IS NOT NULL
+		 GROUP BY rz.receiver_id
+		 ORDER BY MIN(tl.zayavka_id), rz.receiver_id`, transferID)
+	if err != nil {
+		return err
+	}
+	type recv struct {
+		ID, ZayavkaID int64
+		USD, CNY      float64
+	}
+	var list []recv
+	for rows.Next() {
+		var x recv
+		if err := rows.Scan(&x.ID, &x.ZayavkaID, &x.USD, &x.CNY); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, x)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(list) == 0 {
+		return nil
+	}
+	usdW := make([]float64, len(list))
+	cnyW := make([]float64, len(list))
+	for i, x := range list {
+		usdW[i], cnyW[i] = x.USD, x.CNY
+	}
+	const extraReason = "qo'shimcha to'lov (furalarga)"
+	parts := []struct {
+		usd, cny float64
+		reason   string
+	}{
+		{freightUSD, freightCNY, "yo'lkira to'lovi (furalarga)"},
+		{extraUSD, extraCNY, extraReason},
+	}
+	for _, part := range parts {
+		usdShares := splitByWeights(part.usd, usdW)
+		cnyShares := splitByWeights(part.cny, cnyW)
+		comment := "Fura " + carNumber + " — " + part.reason
+		if part.reason == extraReason && strings.TrimSpace(extraNote) != "" {
+			comment = "Fura " + carNumber + " — qo'shimcha to'lov: " + strings.TrimSpace(extraNote)
+		}
+		for i, x := range list {
+			for _, lane := range []moneyLane{{false, usdShares[i]}, {true, cnyShares[i]}} {
+				if _, err := r.insertReceiverCrossSettleTx(
+					ctx, tx, x.ID, 0, transferID, x.ZayavkaID, 0,
+					models.CashSettleSideAgent, lane.inCNY, lane.amount, 0, comment, createdBy,
+				); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// AddWarehouseTransferFuraCost: fura uchun qo'shimcha to'lov. Yuk tannarxiga qo'shiladi va
+// transferdagi mijozlar balansidan yuk ulushi bo'yicha yechiladi (agent qarzi yozilmaydi).
+func (r *Repo) AddWarehouseTransferFuraCost(
+	ctx context.Context,
+	transferID int64,
+	amountUSD, amountCNY float64,
+	comment string,
+	createdBy int64,
+) (models.WarehouseTransfer, error) {
+	amountUSD = roundMoney(amountUSD)
+	amountCNY = roundMoney(amountCNY)
+	comment = strings.TrimSpace(comment)
+	if amountUSD < 0 || amountCNY < 0 || (amountUSD <= 0 && amountCNY <= 0) || comment == "" {
+		return models.WarehouseTransfer{}, ErrInvalidTransfer
+	}
+	settings, err := r.GetChinaTruckSettings(ctx)
+	if err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	tx, err := r.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	defer tx.Rollback()
+
+	var freightUSD, oldExtraUSD, oldExtraCNY, usdCnyRate, maxWeightKg, maxVolumeM3 float64
+	var chargeWarehouseID int64
+	var carNumber string
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT amount_usd, extra_costs_usd, COALESCE(extra_costs_cny, 0), usd_cny_rate,
+		        COALESCE(max_weight_kg, 0), COALESCE(max_volume_m3, 0),
+		        COALESCE(from_warehouse_id, 0), car_number
+		 FROM warehouse_transfers
+		 WHERE id = $1
+		 FOR UPDATE`,
+		transferID,
+	).Scan(&freightUSD, &oldExtraUSD, &oldExtraCNY, &usdCnyRate, &maxWeightKg, &maxVolumeM3, &chargeWarehouseID, &carNumber); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	locked, err := r.sourceHasActiveSettlementTx(ctx, tx, 0, transferID)
+	if err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	if locked {
+		return models.WarehouseTransfer{}, ErrExtraCostLocked
+	}
+	if usdCnyRate <= 0 {
+		usdCnyRate = settings.UsdCnyRate
+	}
+	if usdCnyRate <= 0 {
+		return models.WarehouseTransfer{}, ErrInvalidFxRate
+	}
+	if maxWeightKg <= 0 {
+		maxWeightKg = settings.MaxWeightKg
+	}
+	if maxVolumeM3 <= 0 {
+		maxVolumeM3 = settings.MaxVolumeM3
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO warehouse_transfer_extra_cost_entries (
+			warehouse_transfer_id, amount_usd, amount_cny, usd_cny_rate, comment, created_by
+		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0))`,
+		transferID, amountUSD, amountCNY, usdCnyRate, "Fura: "+comment, createdBy,
+	); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	// reallocate extra_costs_cny ni DB dan o'qiydi, shuning uchun avval yangilanadi.
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE warehouse_transfers SET extra_costs_cny = $1 WHERE id = $2`,
+		roundMoney(oldExtraCNY+amountCNY), transferID,
+	); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	if err := r.reallocateWarehouseTransferCostsTx(
+		ctx, tx, transferID, freightUSD, roundMoney(oldExtraUSD+amountUSD),
+		usdCnyRate, maxWeightKg, maxVolumeM3, chargeWarehouseID, carNumber,
+	); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	if err := r.chargeTransferFreightToReceiversTx(
+		ctx, tx, transferID, carNumber, createdBy, 0, 0, amountUSD, amountCNY, comment,
+	); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return models.WarehouseTransfer{}, err
+	}
+	return r.GetWarehouseTransferByID(ctx, transferID)
 }

@@ -23,6 +23,7 @@ var zayavkaDocumentTypes = []string{
 	"export_declaration",
 	"cmp",
 	"customs_additional",
+	"tender_docs",
 }
 
 func isAllowedZayavkaDocumentType(value string) bool {
@@ -35,7 +36,7 @@ func isAllowedZayavkaDocumentType(value string) bool {
 }
 
 func isAllowedDocumentUpload(documentType, contentType, ext string) bool {
-	if documentType == "customs_additional" {
+	if documentType == "customs_additional" || documentType == "tender_docs" {
 		return true
 	}
 	isImage := strings.HasPrefix(contentType, "image/")

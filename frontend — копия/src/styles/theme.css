@@ -1,0 +1,741 @@
+/*
+ * Yagona dizayn qatlami — App.css dan keyin yuklanadi va barcha sahifalardagi
+ * umumiy klasslarni (karta, sarlavha, forma, jadval, tugma, dialog) bir xil ko'rinishga keltiradi.
+ * Qoida: sahifa formalaridagi har bir maydon kenglikning ko'pi bilan 20% ini egallaydi
+ * (keng ekranda 5 ustun, torroq ekranda avtomatik 4/3/2/1 ustun).
+ */
+
+:root {
+  --ui-bg: #0f0f0f;
+  --ui-surface: #161616;
+  --ui-surface-2: #1b1b1b;
+  --ui-surface-3: #121212;
+  --ui-border: #2c2c2c;
+  --ui-border-strong: #474747;
+  --ui-text: #f0f0f0;
+  --ui-text-2: #c8c8c8;
+  --ui-muted: #929292;
+  --ui-accent: #e31b23;
+  --ui-accent-hover: #f0353d;
+  --ui-accent-soft: rgba(227, 27, 35, 0.14);
+  --ui-success: #2fb35a;
+  --ui-warn: #f0b429;
+  --ui-info: #5a96e6;
+  --ui-radius: 0.8rem;
+  --ui-radius-sm: 0.55rem;
+  --ui-field-h: 36px;
+  --ui-gap: 0.7rem;
+  --ui-ring: 0 0 0 3px rgba(227, 27, 35, 0.2);
+  --ui-field-col: max(10.5rem, calc((100% - 4 * var(--ui-gap)) / 5));
+  color-scheme: dark;
+}
+
+body {
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scrollbar */
+.app-content,
+.table-wrap,
+.zv-cargo__scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+
+/* ---------- Sahifa kartasi va sarlavha ---------- */
+.content-card {
+  border-color: var(--ui-border);
+  border-radius: calc(var(--ui-radius) + 0.15rem);
+  background: #171717;
+}
+
+.content-card--fill {
+  gap: 0.85rem;
+  padding: 1rem 1.1rem;
+}
+
+.content-card__header {
+  position: relative;
+  margin: 0;
+  padding: 0.9rem 1.05rem;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(227, 27, 35, 0.16), transparent 42%),
+    linear-gradient(180deg, #1d1d1d 0%, #161616 100%);
+}
+
+.content-card__header h1 {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.content-card__header p {
+  margin: 0.25rem 0 0;
+  color: var(--ui-muted);
+  font-size: 0.9rem;
+}
+
+.content-card__header--actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.content-card--fill > .content-card__header + *,
+.content-card--fill > * + * {
+  margin-top: 0;
+}
+
+.content-card--fill:not(.zv-page) {
+  display: flex;
+  flex-direction: column;
+}
+
+.zv-hero h1 {
+  font-size: 1.3rem;
+}
+
+.back-link {
+  color: var(--ui-muted);
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  color: var(--ui-text);
+}
+
+/* ---------- Bo'lim kartalari (bir xil ko'rinish) ---------- */
+.zayavka-form__section,
+.zayavka-detail__section,
+.create-user-form,
+.bid-section,
+.password-section--panel,
+.moliya-unpaid,
+.zv-card {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  padding: 0.9rem 1rem;
+}
+
+.create-user-form {
+  margin: 0;
+  display: grid;
+  gap: var(--ui-gap);
+  justify-items: start;
+}
+
+.create-user-form > .create-user-form__grid,
+.create-user-form > div {
+  justify-self: stretch;
+}
+
+.zayavka-form__section h2,
+.zayavka-detail__section h2,
+.create-user-form h2,
+.moliya-unpaid__title,
+.zv-card__head h2 {
+  margin: 0 0 0.65rem;
+  color: var(--ui-text);
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+
+.zv-card__head h2,
+.zayavka-form__section-header h2 {
+  margin: 0;
+}
+
+.zayavka-form,
+.zayavka-detail {
+  gap: 0.85rem;
+}
+
+.content-message {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 0.9rem;
+}
+
+.content-error,
+.form-error {
+  color: #ff8a8f;
+}
+
+/* ---------- Forma maydonlari ---------- */
+.zayavka-form label,
+.create-user-form label,
+.moliya-form label,
+.resolve-dialog__field,
+.resolve-dialog__field > span {
+  color: var(--ui-text-2);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.zayavka-form label,
+.create-user-form label {
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.zayavka-form input,
+.zayavka-form select,
+.zayavka-form textarea,
+.create-user-form input,
+.create-user-form select,
+.create-user-form textarea,
+.moliya-form input,
+.moliya-form select,
+.moliya-form textarea,
+.resolve-dialog__field input,
+.resolve-dialog__field select,
+.resolve-dialog__field textarea,
+.dialog-card :where(input:not([type='checkbox'], [type='radio'], [type='file']), select, textarea),
+.zv-search,
+.tr-select,
+.app-content .harajatlar-card input {
+  min-height: var(--ui-field-h);
+  box-sizing: border-box;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: #131313;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 0.9rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.zayavka-form textarea,
+.create-user-form textarea,
+.moliya-form textarea,
+.resolve-dialog__field textarea,
+.dialog-card :where(textarea) {
+  min-height: 4.5rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.zayavka-form input:hover,
+.zayavka-form select:hover,
+.create-user-form input:hover,
+.create-user-form select:hover,
+.moliya-form input:hover,
+.moliya-form select:hover,
+.dialog-card :where(input, select):hover {
+  border-color: #5c5c5c;
+}
+
+.zayavka-form input:focus,
+.zayavka-form select:focus,
+.zayavka-form textarea:focus,
+.create-user-form input:focus,
+.create-user-form select:focus,
+.create-user-form textarea:focus,
+.moliya-form input:focus,
+.moliya-form select:focus,
+.moliya-form textarea:focus,
+.resolve-dialog__field input:focus,
+.resolve-dialog__field textarea:focus,
+.dialog-card :where(input, select, textarea):focus,
+.zv-search:focus,
+.tr-select:focus,
+.app-content .harajatlar-card input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-ring);
+  background: #151515;
+}
+
+.zayavka-form input:disabled,
+.zayavka-form select:disabled,
+.create-user-form input:disabled,
+.create-user-form select:disabled,
+.moliya-form input:disabled,
+.dialog-card :where(input):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+::placeholder {
+  color: #6a6a6a;
+  opacity: 1;
+}
+
+input[type='date'],
+input[type='number'] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Forma gridlari: har maydon <= 20% */
+.zayavka-form__main-grid,
+.create-user-form__grid,
+.create-user-form__grid--stacked,
+.zv-grid-2,
+.zv-grid-3,
+.usd-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ui-field-col)), 1fr));
+  gap: var(--ui-gap);
+  margin: 0;
+  align-items: start;
+}
+
+:is(.zayavka-form__main-grid, .create-user-form__grid, .zv-grid-2, .zv-grid-3) > label:has(textarea),
+:is(.zayavka-form__main-grid, .create-user-form__grid, .zv-grid-2, .zv-grid-3) > .zayavka-form__full-width,
+:is(.zayavka-form__main-grid, .create-user-form__grid, .zv-grid-2, .zv-grid-3) > :has(> .zv-chips) {
+  grid-column: 1 / -1;
+}
+
+/* Grid ichida bo'lmagan alohida maydonlar ham 20% dan oshmasin */
+.zv-field-group > label,
+.zayavka-form__section > label,
+.create-user-form > label {
+  width: min(100%, max(10.5rem, 20%));
+}
+
+.zv-field-group > label:has(textarea),
+.zayavka-form__section > label:has(textarea) {
+  width: 100%;
+}
+
+.transfer-to-ichki-page .transfer-inline-row,
+.transfer-to-ichki-page .transfer-inline-row--3 {
+  grid-template-columns: 7.5rem repeat(auto-fill, minmax(min(100%, 10.5rem), 20%));
+}
+
+.app-content .harajatlar-card {
+  margin: 0;
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+.app-content .harajatlar-card__row {
+  grid-template-columns: minmax(9rem, 1fr) repeat(2, minmax(8rem, 20%));
+}
+
+.agent-report-filters {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ui-field-col)), 1fr));
+  gap: var(--ui-gap);
+}
+
+.zayavka-form__hint {
+  color: var(--ui-muted);
+  font-size: 0.8rem;
+}
+
+/* ---------- Tugmalar ---------- */
+.primary-button,
+.secondary-button,
+.ghost-button,
+.danger-button,
+.file-upload-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0 0.85rem;
+  border-radius: var(--ui-radius-sm);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.1s ease;
+}
+
+.primary-button {
+  border: 1px solid var(--ui-accent);
+  background: linear-gradient(180deg, #ec2a31 0%, #d5161e 100%);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(227, 27, 35, 0.22);
+}
+
+.primary-button:hover:not(:disabled) {
+  opacity: 1;
+  background: linear-gradient(180deg, #f2373e 0%, #e01d25 100%);
+}
+
+.secondary-button,
+.file-upload-button {
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.secondary-button:hover:not(:disabled),
+.file-upload-button:hover {
+  border-color: var(--ui-accent);
+  background: #211617;
+}
+
+.ghost-button {
+  border: 1px solid var(--ui-border-strong);
+  background: transparent;
+  color: var(--ui-text-2);
+}
+
+.ghost-button:hover:not(:disabled) {
+  opacity: 1;
+  border-color: #6a6a6a;
+  color: #fff;
+}
+
+.danger-button {
+  border: 1px solid rgba(227, 27, 35, 0.5);
+  background: rgba(227, 27, 35, 0.12);
+  color: #ff8a8f;
+}
+
+.danger-button:hover:not(:disabled) {
+  opacity: 1;
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: #fff;
+}
+
+.danger-button--compact {
+  min-height: 28px;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
+}
+
+.primary-button:active:not(:disabled),
+.secondary-button:active:not(:disabled),
+.ghost-button:active:not(:disabled),
+.danger-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.ghost-button:focus-visible,
+.danger-button:focus-visible,
+.warehouse-picker__btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-ring);
+}
+
+.zayavka-submit-button {
+  border-color: #1f8a3b;
+  background: linear-gradient(180deg, #25a046 0%, #1c8236 100%);
+  box-shadow: 0 4px 14px rgba(31, 138, 59, 0.25);
+}
+
+.zayavka-submit-button:hover:not(:disabled) {
+  background: linear-gradient(180deg, #2bb04f 0%, #1f8a3b 100%);
+}
+
+.warehouse-picker__btn {
+  min-height: 34px;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.86rem;
+}
+
+.table-action-link {
+  color: #8fbff5;
+}
+
+/* ---------- Jadvallar ---------- */
+.table-wrap--fill,
+.moliya-table-wrap {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface-3);
+}
+
+.data-table {
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th,
+.data-table td,
+.data-table--users thead th,
+.data-table--users tbody td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid #242424;
+  vertical-align: middle;
+}
+
+.data-table thead th,
+.data-table--users thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #1a1a1a;
+  color: #8f8f8f;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.data-table tbody tr {
+  transition: background 0.12s ease;
+}
+
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-table__row--clickable:focus-visible {
+  outline: none;
+  background: var(--ui-accent-soft);
+}
+
+.data-table__date {
+  width: auto;
+  color: var(--ui-muted);
+  font-size: 0.84rem;
+}
+
+.data-table__id {
+  width: 4.5rem;
+  color: var(--ui-muted);
+}
+
+.data-table--compact th,
+.data-table--compact td {
+  padding: 0.4rem 0.55rem;
+}
+
+/* ---------- Ma'lumot kartochkalari ---------- */
+.info-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: 0.6rem;
+}
+
+.info-item {
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: linear-gradient(180deg, #1a1a1a 0%, #141414 100%);
+}
+
+.info-item__label {
+  color: var(--ui-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+}
+
+.info-item__value {
+  font-size: 0.98rem;
+  overflow-wrap: anywhere;
+}
+
+.status-badge {
+  border-radius: 999px;
+  padding: 0.18rem 0.65rem;
+  font-size: 0.78rem;
+}
+
+/* ---------- Dialoglar ---------- */
+.dialog-overlay {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.dialog-card {
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.dialog-card__titlebar {
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid var(--ui-border);
+  background: linear-gradient(180deg, #1f1f1f 0%, #181818 100%);
+}
+
+.dialog-card__title {
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.dialog-card__body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--ui-surface);
+}
+
+.dialog-card__actions {
+  margin-top: 0.25rem;
+  gap: 0.5rem;
+}
+
+/* ---------- Variantlar: yuqoridagi umumiy qoidalardan keyin qayta tiklanadi ---------- */
+.zv-card.zv-card--accent,
+.zayavka-form__section.chiqim-panel {
+  border-color: #3a2224;
+  background: linear-gradient(180deg, #1b1314 0%, #161616 42%);
+}
+
+.zv-card.is-dragover {
+  border-color: var(--ui-accent);
+}
+
+.bid-section.bid-section--costs {
+  border-color: #343028;
+  background: linear-gradient(180deg, #14120f 0%, #101010 100%);
+}
+
+.dialog-card.dialog-card--danger,
+.dialog-card.dialog-card--resolve {
+  border-color: #6b2525;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(227, 27, 35, 0.16) inset;
+}
+
+.dialog-card.dialog-card--resolve {
+  width: min(520px, 100%);
+}
+
+/* ---------- Uzun matn yordamchisi (LongTextAssist) ---------- */
+input.lt-has-expand {
+  padding-right: 1.9rem !important;
+  text-overflow: ellipsis;
+}
+
+.lt-expand {
+  position: fixed;
+  z-index: 21000;
+  display: grid;
+  place-items: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 0.4rem;
+  background: #262626;
+  color: #e8e8e8;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  transform: translate(-100%, -50%);
+}
+
+.lt-expand:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: #fff;
+}
+
+.lt-popover {
+  position: fixed;
+  z-index: 21001;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius);
+  background: #181818;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6), var(--ui-ring);
+  animation: lt-pop 0.12s ease;
+}
+
+.lt-popover__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--ui-text-2);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.lt-popover__head small {
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+
+.lt-popover textarea {
+  width: 100%;
+  min-height: 3.5rem;
+  max-height: 15rem;
+  box-sizing: border-box;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: #121212;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  resize: none;
+}
+
+.lt-popover textarea:focus {
+  outline: none;
+  border-color: #5c5c5c;
+}
+
+.lt-popover__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.lt-popover__hint {
+  margin-right: auto;
+  color: var(--ui-muted);
+  font-size: 0.75rem;
+}
+
+@keyframes lt-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- Moslashuv ---------- */
+@media (max-width: 720px) {
+  .content-card--fill {
+    padding: 0.75rem;
+  }
+
+  .content-card__header {
+    padding: 0.75rem 0.85rem;
+  }
+
+  .content-card__header h1,
+  .zv-hero h1 {
+    font-size: 1.15rem;
+  }
+
+  .zv-field-group > label,
+  .zayavka-form__section > label,
+  .create-user-form > label {
+    width: 100%;
+  }
+
+  .app-content .harajatlar-card__row {
+    grid-template-columns: 1fr 1fr;
+  }
+}

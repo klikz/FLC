@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { fetchChinaTruckSettings, updateChinaTruckSettings } from '../services/api'
 import { formatCny, formatUsd, toCny, toUsd } from '../utils/money'
+import { formatDateTime } from '../utils/formatters'
+import { Button, Card, Field, Fields, Page, PageHeader, Skeleton, Stat, Stats } from '../ui'
 
 function UsdCurrencyPage() {
   const [loading, setLoading] = useState(true)
@@ -66,90 +68,73 @@ function UsdCurrencyPage() {
   }
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header">
-        <div>
-          <h1>USD kursi</h1>
-          <p>USD → CNY kursini ko&apos;rish, tekshirish va qo&apos;lda o&apos;zgartirish</p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader title="USD kursi" subtitle="USD → CNY kursini ko'rish, tekshirish va qo'lda o'zgartirish" />
 
       {loading ? (
-        <p className="content-message">Yuklanmoqda...</p>
+        <Skeleton rows={3} />
       ) : (
-        <div className="zayavka-form">
-          <div className="zayavka-form__section">
-            <h2 className="section-subtitle">Joriy kurs</h2>
-            <p className="content-message" style={{ marginBottom: '0.75rem' }}>
-              1 USD = <strong>{Number(settings?.usd_cny_rate || 0).toFixed(4)}</strong> CNY (¥)
-              {settings?.updated_at ? (
-                <span className="zayavka-form__hint"> · yangilangan: {new Date(settings.updated_at).toLocaleString('uz-UZ')}</span>
-              ) : null}
-            </p>
-
-            <form onSubmit={handleSave}>
-              <div className="zayavka-form__main-grid">
-                <label>
-                  Yangi kurs (1 USD = ? ¥)
+        <div className="ui-cols-2">
+          <Card title="Joriy kurs" icon="💱">
+            <Stats>
+              <Stat label="1 USD" value={Number(settings?.usd_cny_rate || 0).toFixed(4)} unit="¥ (CNY)" />
+            </Stats>
+            {settings?.updated_at && <p className="ui-muted ui-text-sm">Yangilangan: {formatDateTime(settings.updated_at)}</p>}
+            <form onSubmit={handleSave} className="ui-stack">
+              <Fields two>
+                <Field label="Yangi kurs (1 USD = ? ¥)" required>
                   <input
                     type="number"
                     min="0.0001"
                     step="any"
+                    className="ui-input ui-input--num"
                     value={rateInput}
                     onChange={(event) => setRateInput(event.target.value)}
                     required
                   />
-                </label>
-              </div>
-              <p className="zayavka-form__hint">
-                Yangi tracking / kirimda shu kurs ishlatiladi. Eski yozuvlar o&apos;zlarining
-                snapshot kursida qoladi.
+                </Field>
+                <div className="ui-field ui-field--actions">
+                  <Button type="submit" variant="primary" disabled={saving}>
+                    {saving ? 'Saqlanmoqda...' : 'Kursni saqlash'}
+                  </Button>
+                </div>
+              </Fields>
+              <p className="ui-muted ui-text-sm">
+                Yangi tracking / kirimda shu kurs ishlatiladi. Eski yozuvlar o&apos;z snapshot kursida qoladi.
               </p>
-              <button type="submit" className="primary-button" disabled={saving}>
-                {saving ? 'Saqlanmoqda...' : 'Kursni saqlash'}
-              </button>
             </form>
-          </div>
+          </Card>
 
-          <div className="zayavka-form__section">
-            <h2 className="section-subtitle">Tekshirish kalkulyatori</h2>
-            <div className="zayavka-form__main-grid usd-check-grid">
-              <label>
-                USD ($)
+          <Card title="Tekshirish kalkulyatori" icon="🧮">
+            <Fields two>
+              <Field label="USD ($)" hint={preview.fromUsd != null ? formatCny(preview.fromUsd) : ' '} hintTone="ok">
                 <input
                   type="number"
                   min="0"
                   step="any"
+                  className="ui-input ui-input--num"
                   value={checkUsd}
                   onChange={(event) => setCheckUsd(event.target.value)}
                   placeholder="100"
                 />
-                <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {preview.fromUsd != null ? formatCny(preview.fromUsd) : '\u00a0'}
-                </span>
-              </label>
-              <label>
-                CNY (¥)
+              </Field>
+              <Field label="CNY (¥)" hint={preview.fromCny != null ? formatUsd(preview.fromCny) : ' '} hintTone="ok">
                 <input
                   type="number"
                   min="0"
                   step="any"
+                  className="ui-input ui-input--num"
                   value={checkCny}
                   onChange={(event) => setCheckCny(event.target.value)}
                   placeholder="720"
                 />
-                <span className="zayavka-form__hint zayavka-form__hint--fixed">
-                  {preview.fromCny != null ? formatUsd(preview.fromCny) : '\u00a0'}
-                </span>
-              </label>
-            </div>
-            <p className="zayavka-form__hint">
-              Hisob yuqoridagi kiritilgan kurs bo&apos;yicha (saqlamasdan ham).
-            </p>
-          </div>
+              </Field>
+            </Fields>
+            <p className="ui-muted ui-text-sm">Hisob yuqoridagi kiritilgan kurs bo&apos;yicha (saqlamasdan ham).</p>
+          </Card>
         </div>
       )}
-    </section>
+    </Page>
   )
 }
 

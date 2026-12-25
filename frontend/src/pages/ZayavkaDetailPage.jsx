@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
+  deleteZayavkaDocument,
   fetchMeasurementUnits,
   fetchReceivers,
   fetchRegions,
@@ -8,8 +9,15 @@ import {
   fetchYurTypes,
   fetchZayavka,
   updateZayavka,
+  uploadZayavkaDocuments,
 } from '../services/api'
-import { emptyCargoItem, defaultMeasurementUnitId } from '../utils/labels'
+import CargoItemsEditor from '../components/CargoItemsEditor'
+import ConfirmDialog from '../components/ConfirmDialog'
+import UploadedFilesCard from '../components/UploadedFilesCard'
+import useSignedUploadUrls from '../hooks/useSignedUploadUrls'
+import Money2 from '../components/Money2'
+import { useToast } from '../contexts/ToastContext'
+import { emptyCargoItem, defaultMeasurementUnitId, isFilledCargoRow } from '../utils/labels'
 import {
   formatDate,
   formatDateTime,
@@ -18,9 +26,30 @@ import {
 } from '../utils/formatters'
 import { formatExceptionCodes } from '../utils/warehouseExceptions'
 import { formatStatusProgress } from '../utils/zayavkaStatus'
+import {
+  Badge,
+  Banner,
+  Button,
+  ButtonLink,
+  Card,
+  DescList,
+  Dropdown,
+  EmptyState,
+  Field,
+  Fields,
+  Page,
+  PageHeader,
+  Plate,
+  Progress,
+  SearchInput,
+  Skeleton,
+  StatusPill,
+} from '../ui'
 
 function ZayavkaDetailPage() {
   const { id } = useParams()
+  const { showSuccess } = useToast()
+  const [search, setSearch] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadState, setLoadState] = useState(null)
@@ -34,19 +63,42 @@ function ZayavkaDetailPage() {
   const [regions, setRegions] = useState([])
   const [form, setForm] = useState(null)
   const [cargoRows, setCargoRows] = useState([])
+  const [uploadingDocs, setUploadingDocs] = useState(false)
+  const [deletingDoc, setDeletingDoc] = useState('')
+  const [docDeleteTarget, setDocDeleteTarget] = useState(null)
 
   const zayavka = data?.zayavka
-  const cargoItems = data?.cargo_items || []
+  const cargoItems = useMemo(() => data?.cargo_items || [], [data?.cargo_items])
   const canEdit = Number(zayavka?.shipped_cargo_quantity || 0) === 0
 
-  const totalDocuments = useMemo(
-    () =>
-      Object.values(data?.files || {}).reduce(
-        (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
-        0,
-      ),
-    [data?.files],
-  )
+  const tenderDocs = useMemo(() => data?.files?.tender_docs || [], [data?.files])
+  const signedUrls = useSignedUploadUrls(tenderDocs)
+
+  async function handleTenderUpload(selected) {
+    setUploadingDocs(true)
+    try {
+      await uploadZayavkaDocuments(id, 'tender_docs', selected)
+      await reload()
+    } catch {
+      // toast interceptor xatoni ko'rsatadi
+    } finally {
+      setUploadingDocs(false)
+    }
+  }
+
+  async function handleTenderDelete() {
+    if (!docDeleteTarget?.path) return
+    setDeletingDoc(docDeleteTarget.path)
+    try {
+      await deleteZayavkaDocument(id, docDeleteTarget.path)
+      await reload()
+      setDocDeleteTarget(null)
+    } catch {
+      // toast
+    } finally {
+      setDeletingDoc('')
+    }
+  }
 
   async function reload() {
     const response = await fetchZayavka(id)
@@ -102,6 +154,8 @@ function ZayavkaDetailPage() {
         cargo_ready_at: zayavka.cargo_ready_at
           ? String(zayavka.cargo_ready_at).slice(0, 10)
           : '',
+        tender_amount_usd: zayavka.tender_amount_usd ? String(zayavka.tender_amount_usd) : '',
+        tender_amount_cny: zayavka.tender_amount_cny ? String(zayavka.tender_amount_cny) : '',
       })
       setCargoRows(
         cargoItems.length
@@ -131,15 +185,7 @@ function ZayavkaDetailPage() {
     setSaving(true)
     setEditError('')
     try {
-      const filled = cargoRows.filter(
-        (row) =>
-          row.name.trim() ||
-          row.model.trim() ||
-          row.quantity !== '' ||
-          row.weight !== '' ||
-          row.volume_m3 !== '' ||
-          row.batch.trim(),
-      )
+      const filled = cargoRows.filter(isFilledCargoRow)
       if (filled.length === 0) {
         setEditError('Kamida bitta yuk qatori kerak')
         return
@@ -164,6 +210,8 @@ function ZayavkaDetailPage() {
         receiver_name: form.receiver_name.trim(),
         region_id: Number(form.region_id),
         cargo_ready_at: form.cargo_ready_at,
+        tender_amount_usd: Number(form.tender_amount_usd) || 0,
+        tender_amount_cny: Number(form.tender_amount_cny) || 0,
         quantity: Math.round(quantity) || 1,
         weight,
         volume_m3,
@@ -174,6 +222,7 @@ function ZayavkaDetailPage() {
       })
       await reload()
       setEditing(false)
+      showSuccess('Zayavka saqlandi')
     } catch (err) {
       setEditError(err.response?.data?.error || err.message || 'Saqlashda xatolik')
     } finally {
@@ -185,73 +234,127 @@ function ZayavkaDetailPage() {
     setCargoRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   }
 
-  return (
-    <section className="content-card content-card--fill zayavka-detail-page">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <Link to="/zayavka/royhat" className="back-link">
-            ← Zayavkalar ro&apos;yxatiga qaytish
-          </Link>
-          <h1>Zayavka ma&apos;lumotlari</h1>
-          {zayavka && <p>ID: {zayavka.id}</p>}
-        </div>
-        {canEdit && !editing && zayavka && (
-          <button type="button" className="secondary-button" onClick={startEdit}>
-            Tahrirlash
-          </button>
+  const locationStats = useMemo(() => {
+    const counts = {}
+    let issues = 0
+    cargoItems.forEach((item) => {
+      const key = item.location_status || 'pending'
+      counts[key] = (counts[key] || 0) + 1
+      if (item.has_open_exception) issues += 1
+    })
+    return {
+      issues,
+      segments: LOCATION_ORDER.filter((key) => counts[key]).map((key) => ({
+        key,
+        count: counts[key],
+        pct: (counts[key] / cargoItems.length) * 100,
+      })),
+    }
+  }, [cargoItems])
+
+  const filteredCargo = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return cargoItems
+    return cargoItems.filter((item) =>
+      [item.name, item.model, item.batch, item.car_number]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query)),
+    )
+  }, [cargoItems, search])
+
+  const statusProgress = zayavka ? formatStatusProgress(zayavka) : ''
+
+  const back = { to: '/zayavka/royhat', label: "Zayavkalar ro'yxati" }
+
+  if (loading) {
+    return (
+      <Page>
+        <PageHeader title="Zayavka" back={back} />
+        <Skeleton rows={5} />
+      </Page>
+    )
+  }
+
+  if (!zayavka) {
+    return (
+      <Page>
+        <PageHeader title="Zayavka" back={back} />
+        {loadState === 'error' ? (
+          <Banner tone="danger" role="alert">
+            Zayavka ma&apos;lumotlarini yuklab bo&apos;lmadi
+          </Banner>
+        ) : (
+          <EmptyState>Zayavka topilmadi</EmptyState>
         )}
-      </div>
+      </Page>
+    )
+  }
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && (loadState === 'not-found' || (!loadState && !zayavka)) && (
-        <p className="content-message">Zayavka topilmadi</p>
-      )}
-      {!loading && loadState === 'error' && (
-        <p className="content-error" role="alert">
-          Zayavka ma&apos;lumotlarini yuklab bo&apos;lmadi
-        </p>
-      )}
-      {zayavka && !canEdit && (
-        <p className="content-message">
-          Yuk mashinaga ortilganidan keyin zayavkani tahrirlash mumkin emas.
-        </p>
-      )}
-      {editError && <p className="form-error">{editError}</p>}
+  return (
+    <Page>
+      <PageHeader
+        back={back}
+        title={
+          <>
+            {zayavka.general_name || 'Zayavka'} <span className="ui-muted">#{zayavka.id}</span>
+          </>
+        }
+        badges={
+          <>
+            <StatusPill color={zayavka.status_color}>
+              {zayavka.status_name || zayavka.status || '—'}
+              {statusProgress ? ` ${statusProgress}` : ''}
+            </StatusPill>
+            {zayavka.type && <span className="ui-chip">{zayavka.type}</span>}
+          </>
+        }
+        subtitle={`Yaratilgan: ${formatDateTime(zayavka.created_at)}`}
+        actions={
+          !editing && (
+            <>
+              <ButtonLink to={`/gps/test?zayavka=${zayavka.id}`} title="Zayavkadagi GPS qurilma yo'li xaritada">
+                📍 GPS
+              </ButtonLink>
+              {canEdit && (
+                <Button variant="primary" onClick={startEdit}>
+                  ✎ Tahrirlash
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
 
-      {zayavka && editing && form && (
-        <form className="zayavka-form" onSubmit={handleSave}>
-          <div className="zayavka-form__section">
-            <h2>Asosiy ma&apos;lumotlar</h2>
-            <div className="zayavka-form__main-grid">
-              <label>
-                Umumiy nomi
+      {!canEdit && !editing && <Banner tone="info">Yuk mashinaga ortilgan — zayavkani endi tahrirlab bo&apos;lmaydi.</Banner>}
+      {editError && <Banner tone="danger">{editError}</Banner>}
+
+      {editing && form && (
+        <form className="ui-stack" onSubmit={handleSave}>
+          <Card title="Asosiy ma'lumotlar" icon="📝">
+            <Fields>
+              <Field label="Tender ID, yuk nomi" required>
                 <input
+                  className="ui-input"
                   value={form.general_name}
                   onChange={(e) => setForm((c) => ({ ...c, general_name: e.target.value }))}
                   required
                 />
-              </label>
-              <label>
-                Turi
-                <select
+              </Field>
+              <Field label="Yuk turi" required group>
+                <Dropdown
+                  ariaLabel="Turi"
+                  items={yurTypes.map((item) => ({ id: item.name, name: item.name }))}
                   value={form.type}
-                  onChange={(e) => setForm((c) => ({ ...c, type: e.target.value }))}
-                  required
-                >
-                  <option value="">Tanlang</option>
-                  {yurTypes.map((item) => (
-                    <option key={item.id} value={item.name}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Yetkazib beruvchi
+                  onChange={(value) => setForm((c) => ({ ...c, type: value }))}
+                />
+              </Field>
+              <Field label="Yuk jo'natuvchi" required>
                 <input
+                  className="ui-input"
                   list="zayavka-edit-suppliers"
                   value={form.supplier_name}
                   onChange={(e) => setForm((c) => ({ ...c, supplier_name: e.target.value }))}
+                  autoComplete="off"
                   required
                 />
                 <datalist id="zayavka-edit-suppliers">
@@ -259,13 +362,14 @@ function ZayavkaDetailPage() {
                     <option key={item.id} value={item.name} />
                   ))}
                 </datalist>
-              </label>
-              <label>
-                Qabul qiluvchi
+              </Field>
+              <Field label="Buyurtmachi mijoz" required>
                 <input
+                  className="ui-input"
                   list="zayavka-edit-receivers"
                   value={form.receiver_name}
                   onChange={(e) => setForm((c) => ({ ...c, receiver_name: e.target.value }))}
+                  autoComplete="off"
                   required
                 />
                 <datalist id="zayavka-edit-receivers">
@@ -273,309 +377,235 @@ function ZayavkaDetailPage() {
                     <option key={item.id} value={item.name} />
                   ))}
                 </datalist>
-              </label>
-              <label>
-                Ortilish regioni
-                <select
+              </Field>
+              <Field label="Yuk yuklanish manzili" required group>
+                <Dropdown
+                  ariaLabel="Yuk yuklanish manzili"
+                  items={regions}
                   value={form.region_id}
-                  onChange={(e) => setForm((c) => ({ ...c, region_id: e.target.value }))}
-                  required
-                >
-                  <option value="">Tanlang</option>
-                  {regions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Yuk tayyor sana
+                  onChange={(value) => setForm((c) => ({ ...c, region_id: value }))}
+                />
+              </Field>
+              <Field label="Yuk tayyor sana" required>
                 <input
                   type="date"
+                  className="ui-input"
                   value={form.cargo_ready_at}
                   onChange={(e) => setForm((c) => ({ ...c, cargo_ready_at: e.target.value }))}
                   required
                 />
-              </label>
-            </div>
-          </div>
+              </Field>
+              <Field label="Tender summa (USD)">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="ui-input"
+                  value={form.tender_amount_usd}
+                  onChange={(e) => setForm((c) => ({ ...c, tender_amount_usd: e.target.value }))}
+                  placeholder="0"
+                />
+              </Field>
+              <Field label="Tender summa (CNY)">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="ui-input"
+                  value={form.tender_amount_cny}
+                  onChange={(e) => setForm((c) => ({ ...c, tender_amount_cny: e.target.value }))}
+                  placeholder="0"
+                />
+              </Field>
+            </Fields>
+          </Card>
 
-          <div className="zayavka-form__section">
-            <h2>Yuklar</h2>
-            {cargoRows.map((row, index) => (
-              <div key={row.id || `new-${index}`} className="zayavka-form__main-grid" style={{ marginBottom: 12 }}>
-                <label>
-                  Nomi
-                  <input
-                    value={row.name}
-                    onChange={(e) => updateCargoRow(index, { name: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Model
-                  <input
-                    value={row.model}
-                    onChange={(e) => updateCargoRow(index, { model: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Soni
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    value={row.quantity}
-                    onChange={(e) => updateCargoRow(index, { quantity: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Og&apos;irlik
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={row.weight}
-                    onChange={(e) => updateCargoRow(index, { weight: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  Hajm (m³)
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={row.volume_m3}
-                    onChange={(e) => updateCargoRow(index, { volume_m3: e.target.value })}
-                    required
-                  />
-                </label>
-                <label>
-                  O&apos;lchov
-                  <select
-                    value={row.measurement_unit_id}
-                    onChange={(e) =>
-                      updateCargoRow(index, { measurement_unit_id: e.target.value })
-                    }
-                    required
-                  >
-                    <option value="">Tanlang</option>
-                    {units.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                        {item.short_name ? ` (${item.short_name})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Batch
-                  <input
-                    value={row.batch}
-                    onChange={(e) => updateCargoRow(index, { batch: e.target.value })}
-                  />
-                </label>
-                {cargoRows.length > 1 && (
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => setCargoRows((prev) => prev.filter((_, i) => i !== index))}
-                  >
-                    O&apos;chirish
-                  </button>
-                )}
-              </div>
-            ))}
-            <div className="form-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() =>
-                  setCargoRows((prev) => [...prev, emptyCargoItem(defaultMeasurementUnitId(units))])
-                }
+          <Card title="Yuklar" icon="📦" count={cargoRows.length}>
+            <CargoItemsEditor
+              rows={cargoRows}
+              units={units}
+              showErrors
+              onChange={(index, field, value) => updateCargoRow(index, { [field]: value })}
+              onAdd={() => setCargoRows((prev) => [...prev, emptyCargoItem(defaultMeasurementUnitId(units))])}
+              onRemove={(index) =>
+                setCargoRows((prev) =>
+                  prev.length === 1 ? [emptyCargoItem(defaultMeasurementUnitId(units))] : prev.filter((_, i) => i !== index),
+                )
+              }
+            />
+          </Card>
+
+          <div className="ui-actionbar">
+            <span className="ui-muted">O&apos;zgarishlar hali saqlanmagan</span>
+            <div className="ui-row">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setEditing(false)
+                  setEditError('')
+                }}
+                disabled={saving}
               >
-                Yuk qo&apos;shish
-              </button>
-              <button type="button" className="secondary-button" onClick={() => setEditing(false)}>
-                Bekor
-              </button>
-              <button type="submit" className="primary-button" disabled={saving}>
+                Bekor qilish
+              </Button>
+              <Button type="submit" variant="primary" disabled={saving}>
                 {saving ? 'Saqlanmoqda...' : 'Saqlash'}
-              </button>
+              </Button>
             </div>
           </div>
         </form>
       )}
 
-      {!loading && zayavka && !editing && (
-        <div className="zayavka-detail">
-          <div className="info-grid">
-            <article className="info-item">
-              <span className="info-item__label">Umumiy nomi</span>
-              <span className="info-item__value">{zayavka.general_name || '-'}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Turi</span>
-              <span className="info-item__value">{zayavka.type}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Yetkazib beruvchi</span>
-              <span className="info-item__value">{zayavka.supplier_name || '-'}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Qabul qiluvchi</span>
-              <span className="info-item__value">{zayavka.receiver_name || '-'}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Ortilish regioni</span>
-              <span className="info-item__value">{zayavka.region_name || '-'}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Soni</span>
-              <span className="info-item__value">{zayavka.quantity}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Og&apos;irligi</span>
-              <span className="info-item__value">{zayavka.weight}</span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Hajm (m³)</span>
-              <span className="info-item__value">
-                {zayavka.volume_m3?.toFixed?.(4) ?? zayavka.volume_m3}
+      {!editing && (
+        <>
+          <div className="ui-cols-3">
+            <Card>
+              <span className="ui-section-label">Tomonlar</span>
+              <DescList
+                items={[
+                  { label: "Yuk jo'natuvchi", value: zayavka.supplier_name || '—' },
+                  { label: 'Buyurtmachi mijoz', value: zayavka.receiver_name || '—' },
+                  { label: 'Yuk yuklanish manzili', value: zayavka.region_name || '—' },
+                  {
+                    label: 'Tender summa',
+                    value: <Money2 usd={zayavka.tender_amount_usd} cny={zayavka.tender_amount_cny} />,
+                  },
+                ]}
+              />
+            </Card>
+            <Card>
+              <span className="ui-section-label">Hajm va sanalar</span>
+              <DescList
+                items={[
+                  {
+                    label: 'Soni · og‘irlik · hajm',
+                    value: `${zayavka.quantity ?? 0} · ${Number(zayavka.weight || 0).toLocaleString('uz-UZ')} kg · ${Number(zayavka.volume_m3 || 0).toFixed(2)} m³`,
+                  },
+                  { label: 'Yuk tayyor', value: zayavka.cargo_ready_at ? formatDate(zayavka.cargo_ready_at) : '—' },
+                  {
+                    label: 'Ortish',
+                    value: `${zayavka.loading_started_at || '—'} → ${zayavka.loading_completed_at || '—'}`,
+                  },
+                ]}
+              />
+            </Card>
+            <Card>
+              <span className="ui-section-label">
+                Yuklar holati · {cargoItems.length} ta
               </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Yuk tayyor bo&apos;lish sanasi</span>
-              <span className="info-item__value">
-                {zayavka.cargo_ready_at ? formatDate(zayavka.cargo_ready_at) : '-'}
-              </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Status</span>
-              <span className="info-item__value">
-                <span
-                  className="status-badge"
-                  style={{ backgroundColor: zayavka.status_color || '#9a9a9a' }}
-                >
-                  {zayavka.status_name || zayavka.status || '-'}
-                  {(() => {
-                    const progress = formatStatusProgress(zayavka)
-                    return progress ? ` ${progress}` : ''
-                  })()}
-                </span>
-              </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Yuk ortilish sanasi</span>
-              <span className="info-item__value info-item__value--stack">
-                <span>Boshlangan: {zayavka.loading_started_at || '-'}</span>
-                <span>To&apos;liq ortilgan: {zayavka.loading_completed_at || '-'}</span>
-              </span>
-            </article>
-            <article className="info-item">
-              <span className="info-item__label">Yaratilgan</span>
-              <span className="info-item__value">{formatDateTime(zayavka.created_at)}</span>
-            </article>
+              {cargoItems.length === 0 ? (
+                <p className="ui-muted">Yuk yo&apos;q</p>
+              ) : (
+                <>
+                  <div className="ui-segbar" role="img" aria-label="Yuklar holati">
+                    {locationStats.segments.map((segment) => (
+                      <span
+                        key={segment.key}
+                        style={{ width: `${segment.pct}%`, background: LOCATION_COLORS[segment.key] }}
+                        title={`${getCargoLocationLabel(segment.key)}: ${segment.count}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="ui-row">
+                    {locationStats.segments.map((segment) => (
+                      <span key={segment.key} className="ui-legend">
+                        <i style={{ background: LOCATION_COLORS[segment.key] }} />
+                        {getCargoLocationLabel(segment.key)} <strong>{segment.count}</strong>
+                      </span>
+                    ))}
+                    {locationStats.issues > 0 && <Badge tone="danger">Muammoli {locationStats.issues}</Badge>}
+                  </div>
+                </>
+              )}
+            </Card>
           </div>
 
-          <div className="zayavka-detail__section">
-            <h2>Hujjatlar to&apos;plami</h2>
-            <p className="content-message">Yuklangan hujjatlar soni: {totalDocuments}</p>
-            <Link to={`/zayavka/${id}/hujjatlar`} className="primary-button">
-              Hujjatlar sahifasiga o&apos;tish
-            </Link>
-          </div>
-
-          <div className="zayavka-detail__section">
-            <h2>Ortiladigan yuk ma&apos;lumotlari</h2>
-            <p className="content-message">Yuk nomini bosing — to&apos;liq ma&apos;lumot ochiladi</p>
-            {cargoItems.length === 0 && <p className="content-message">Yuk ma&apos;lumotlari yo&apos;q</p>}
-            {cargoItems.length > 0 && (
-              <div className="table-wrap">
-                <table className="data-table">
+          <Card
+            title="Ortiladigan yuklar"
+            icon="📦"
+            count={cargoItems.length}
+            actions={
+              cargoItems.length > 0 && (
+                <SearchInput
+                  placeholder="Nomi, model, batch, mashina..."
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  data-no-expand
+                />
+              )
+            }
+          >
+            {cargoItems.length === 0 && <EmptyState>Yuk ma&apos;lumotlari yo&apos;q</EmptyState>}
+            {cargoItems.length > 0 && filteredCargo.length === 0 && <EmptyState>Qidiruv bo&apos;yicha topilmadi</EmptyState>}
+            {filteredCargo.length > 0 && (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
                   <thead>
                     <tr>
-                      <th>Nomi</th>
-                      <th>Model</th>
-                      <th>Soni</th>
-                      <th>Og&apos;irligi (kg)</th>
-                      <th>Hajmi (m³)</th>
-                      <th>O&apos;lchov birligi</th>
-                      <th>Batch</th>
+                      <th>Yuk</th>
+                      <th className="ui-num">Soni</th>
+                      <th className="ui-num">Og&apos;irlik · hajm</th>
+                      <th>Izoh</th>
                       <th>Holat</th>
                       <th>Tashqi ombor</th>
                       <th>Ichki ombor</th>
                       <th>Mashina</th>
-                      <th>Ortilish sanasi</th>
-                      <th>Muammo</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {cargoItems.map((item) => (
-                      <tr
-                        key={item.id}
-                        className={[
-                          item.has_open_exception
-                            ? 'data-table__row--exception'
-                            : item.location_status === 'ichki_omborda' ||
-                                item.location_status === 'tashqi_omborda' ||
-                                item.loaded_tracking_id
-                              ? 'data-table__row--loaded'
-                              : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                      >
+                    {filteredCargo.map((item) => (
+                      <tr key={item.id} className={item.has_open_exception ? 'is-issue' : undefined}>
                         <td>
-                          <Link to={`/zayavka/${id}/cargo/${item.id}`}>{item.name}</Link>
+                          <div className="ui-cell">
+                            <Link to={`/zayavka/${id}/cargo/${item.id}`} className="ui-link ui-link--plain">
+                              {item.name}
+                            </Link>
+                            {item.model && <small>{item.model}</small>}
+                            {item.has_open_exception && (
+                              <Badge tone="danger">{formatExceptionCodes(item.open_exception_codes) || 'Muammo'}</Badge>
+                            )}
+                          </div>
                         </td>
-                        <td>{item.model}</td>
-                        <td>{item.quantity}</td>
-                        <td>{item.weight ?? 0}</td>
-                        <td>{item.volume_m3 ?? 0}</td>
-                        <td>{item.measurement_unit || '-'}</td>
-                        <td>{item.batch}</td>
+                        <td className="ui-num">
+                          {item.quantity}/{Number(item.shipped_quantity) || 0}{' '}
+                          <span className="ui-muted">{item.measurement_unit || ''}</span>
+                        </td>
+                        <td className="ui-num">
+                          <div className="ui-cell ui-cell--end">
+                            <span>{item.weight ?? 0} kg</span>
+                            <small>{item.volume_m3 ?? 0} m³</small>
+                          </div>
+                        </td>
+                        <td>{item.batch || '—'}</td>
                         <td>
-                          <span className="status-badge status-badge--muted">
+                          <span className="ui-badge" style={{ '--tone': LOCATION_COLORS[item.location_status || 'pending'] }}>
                             {getCargoLocationLabel(item.location_status)}
                           </span>
                         </td>
                         <td>
-                          <div>{item.tashqi_warehouse_name || '-'}</div>
-                          <div className="cargo-qty-ratio">
-                            {item.tashqi_required_quantity ?? item.quantity}/
-                            {item.tashqi_actual_quantity ?? 0}
-                          </div>
+                          <WarehouseQty
+                            name={item.tashqi_warehouse_name}
+                            required={item.tashqi_required_quantity ?? item.quantity}
+                            actual={item.tashqi_actual_quantity ?? 0}
+                          />
                         </td>
                         <td>
-                          <div>{item.ichki_warehouse_name || '-'}</div>
-                          <div className="cargo-qty-ratio">
-                            {item.ichki_required_quantity ?? 0}/{item.ichki_actual_quantity ?? 0}
-                          </div>
+                          <WarehouseQty
+                            name={item.ichki_warehouse_name}
+                            required={item.ichki_required_quantity ?? 0}
+                            actual={item.ichki_actual_quantity ?? 0}
+                          />
                         </td>
                         <td>
                           {item.loaded_tracking_id ? (
-                            <Link
-                              to={`/tracking/${item.loaded_tracking_id}`}
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              {item.car_number || `#${item.loaded_tracking_id}`}
-                            </Link>
+                            <div className="ui-cell">
+                              <Plate to={`/tracking/${item.loaded_tracking_id}`}>
+                                {item.car_number || `#${item.loaded_tracking_id}`}
+                              </Plate>
+                              {item.loading_date && <small>{item.loading_date}</small>}
+                            </div>
                           ) : (
-                            '-'
-                          )}
-                        </td>
-                        <td>{item.loading_date || '-'}</td>
-                        <td>
-                          {item.has_open_exception ? (
-                            <span className="zayavka-issue-label">
-                              {formatExceptionCodes(item.open_exception_codes) || 'Muammo'}
-                            </span>
-                          ) : (
-                            '-'
+                            <span className="ui-muted">—</span>
                           )}
                         </td>
                       </tr>
@@ -584,10 +614,62 @@ function ZayavkaDetailPage() {
                 </table>
               </div>
             )}
-          </div>
-        </div>
+          </Card>
+        </>
       )}
-    </section>
+
+      <UploadedFilesCard
+        title="Tender hujjatlari"
+        icon="📄"
+        accept=""
+        paths={tenderDocs}
+        signedUrls={signedUrls}
+        uploading={uploadingDocs}
+        deletingPath={deletingDoc}
+        emptyText="Tender hujjati yuklanmagan"
+        onUpload={(selected) => void handleTenderUpload(selected)}
+        onDelete={(path) => setDocDeleteTarget({ path, name: path.split('/').pop() })}
+      />
+
+      <ConfirmDialog
+        open={Boolean(docDeleteTarget)}
+        title="Faylni o'chirish"
+        description={docDeleteTarget ? `"${docDeleteTarget.name}" faylini o'chirishni tasdiqlaysizmi?` : ''}
+        confirmLabel="O'chirish"
+        danger
+        loading={Boolean(deletingDoc)}
+        onConfirm={() => void handleTenderDelete()}
+        onCancel={() => {
+          if (!deletingDoc) setDocDeleteTarget(null)
+        }}
+      />
+    </Page>
+  )
+}
+
+const LOCATION_ORDER = ['pending', 'ortilgan', 'tashqi_omborda', 'yolda_ichki', 'ichki_omborda']
+
+const LOCATION_COLORS = {
+  pending: '#7a7a7a',
+  ortilgan: '#5a96e6',
+  tashqi_omborda: '#f0b429',
+  yolda_ichki: '#a77bf0',
+  ichki_omborda: '#2fb35a',
+}
+
+function WarehouseQty({ name, required, actual }) {
+  const req = Number(required) || 0
+  const act = Number(actual) || 0
+  if (!name && req === 0 && act === 0) return <span className="ui-muted">—</span>
+  const pct = req > 0 ? Math.min((act / req) * 100, 100) : 0
+  return (
+    <div className="ui-stack ui-stack--tight ui-col-trip">
+      <span className="ui-text-sm">{name || '—'}</span>
+      <Progress value={pct} tone={pct >= 100 ? 'success' : 'warn'} />
+      <small className="ui-muted">
+        {act} / {req}
+      </small>
+    </div>
   )
 }
 

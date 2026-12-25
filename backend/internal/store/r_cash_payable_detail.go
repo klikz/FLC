@@ -37,6 +37,12 @@ func (r *Repo) GetCashPayableDetail(
 	resp.Item.Kind = kind
 	resp.Item.ID = id
 	resp.AgentID = itemAgent
+	if itemAgent > 0 {
+		resp.AgentAdvanceUSD, resp.AgentAdvanceCNY, err = agentAdvanceBalance(ctx, r.store.db, itemAgent)
+		if err != nil {
+			return models.CashPayableDetailResponse{}, err
+		}
+	}
 
 	clients, err := r.listPayableClients(ctx, models.CashSettleSideAgent)
 	if err != nil {
@@ -212,14 +218,14 @@ func (r *Repo) getTransferWarehousePayableDetail(
 		paidCNY       float64
 	)
 	err := r.store.db.QueryRowContext(ctx,
-		`SELECT COALESCE(wt.from_warehouse_id, 0), COALESCE(w.name, ''),
+		`SELECT COALESCE((SELECT le.warehouse_id FROM warehouse_ledger_entries le WHERE le.warehouse_transfer_id = wt.id AND le.entry_type = 'warehouse_transfer_charge' AND le.voided_at IS NULL ORDER BY le.id LIMIT 1), wt.from_warehouse_id), COALESCE(w.name, ''),
 		        COALESCE(wt.car_number, ''),
 		        COALESCE(NULLIF(btrim(wt.car_number), ''), 'Transfer #' || wt.id::text),
 		        COALESCE(e.amount_usd, 0), COALESCE(e.amount_cny, 0),
 		        COALESCE(wp.paid_usd, 0), COALESCE(wp.paid_cny, 0),
 		        COALESCE(e.zayavka_id, 0), COALESCE(z.general_name, '')
 		 FROM warehouse_transfers wt
-		 LEFT JOIN warehouses w ON w.id = wt.from_warehouse_id
+		 LEFT JOIN warehouses w ON w.id = COALESCE((SELECT le.warehouse_id FROM warehouse_ledger_entries le WHERE le.warehouse_transfer_id = wt.id AND le.entry_type = 'warehouse_transfer_charge' AND le.voided_at IS NULL ORDER BY le.id LIMIT 1), wt.from_warehouse_id)
 		 LEFT JOIN (
 			SELECT warehouse_transfer_id,
 			       SUM(amount_usd) AS amount_usd,
@@ -361,7 +367,7 @@ func (r *Repo) getTransferPayableDetail(
 		agentPaidCNY float64
 	)
 	err := r.store.db.QueryRowContext(ctx,
-		`SELECT COALESCE(wt.agent_id, 0), COALESCE(a.name, ''),
+		`SELECT COALESCE(wt.agent_id, wt.declarant_agent_id, 0), COALESCE(a.name, ''),
 		        COALESCE(wt.car_number, ''),
 		        COALESCE(NULLIF(btrim(wt.car_number), ''), 'Transfer #' || wt.id::text),
 		        COALESCE(e.amount_usd, 0), COALESCE(e.amount_cny, 0),
@@ -369,7 +375,7 @@ func (r *Repo) getTransferPayableDetail(
 		        COALESCE(ap.paid_usd, 0), COALESCE(ap.paid_cny, 0),
 		        COALESCE(e.zayavka_id, 0), COALESCE(z.general_name, '')
 		 FROM warehouse_transfers wt
-		 LEFT JOIN agents a ON a.id = wt.agent_id
+		 LEFT JOIN agents a ON a.id = COALESCE(wt.agent_id, wt.declarant_agent_id)
 		 LEFT JOIN (
 			SELECT warehouse_transfer_id,
 			       SUM(amount_usd) AS amount_usd,

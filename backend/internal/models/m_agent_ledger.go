@@ -39,10 +39,16 @@ type AgentLedgerSummary struct {
 	TotalPlusCNY  float64 `json:"total_plus_cny"`
 	TotalMinusCNY float64 `json:"total_minus_cny"`
 	BalanceCNY    float64 `json:"balance_cny"`
+	// Avans qoldig'i ledgerdan tashqarida: sana filtriga bog'liq emas, hozirgi holat.
+	AdvanceUSD float64 `json:"advance_usd"`
+	AdvanceCNY float64 `json:"advance_cny"`
 }
 
 type AgentLedgerReportResponse struct {
-	Agents   []Agent            `json:"agents"`
-	Entries  []AgentLedgerEntry `json:"entries"`
-	Summary  AgentLedgerSummary `json:"summary"`
+	Agents  []Agent            `json:"agents"`
+	Entries []AgentLedgerEntry `json:"entries"`
+	Summary AgentLedgerSummary `json:"summary"`
+	// Ombor kirim/chiqimlari (warehouse ledger) — agent filtri tracking/transfer agenti bo'yicha.
+	WarehouseEntries []WarehouseLedgerEntry `json:"warehouse_entries"`
+	WarehouseSummary AgentLedgerSummary     `json:"warehouse_summary"`
 }

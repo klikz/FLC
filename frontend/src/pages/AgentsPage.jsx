@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { createAgent, deleteAgent, fetchAgents } from '../services/api'
+import InlineCreateCard from '../components/InlineCreateCard'
+import { formatDateTime } from '../utils/formatters'
+import { Badge, Button, Card, Count, EmptyState, Field, Page, PageHeader, Segmented, Skeleton } from '../ui'
 
 const AGENT_TYPES = [
   { value: 'tracking', label: "Ro'yhat 1 / Tracking" },
@@ -72,114 +75,96 @@ function AgentsPage() {
   }
 
   return (
-    <section className="content-card content-card--fill">
-      <div className="content-card__header content-card__header--actions">
-        <div>
-          <h1>Agentlar ro&apos;yxati</h1>
-          <p>Tracking va ichki chiqim uchun alohida agent ro&apos;yxatlari</p>
-          <div className="alerts-filter-pills">
-            {AGENT_TYPES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`alerts-filter-pills__pill ${agentType === item.value ? 'is-active' : ''}`}
-                onClick={() => setAgentType(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => setShowForm((open) => !open)}
-        >
-          {showForm ? 'Bekor qilish' : 'Yangi agent'}
-        </button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Agentlar"
+        badges={<Count>{items.length}</Count>}
+        subtitle="Tracking va ichki chiqim uchun alohida agent ro'yxatlari"
+        actions={
+          <>
+            <Segmented label="Agent ro'yxati" value={agentType} onChange={setAgentType} options={AGENT_TYPES} />
+            <Button variant={showForm ? 'ghost' : 'primary'} onClick={() => setShowForm((open) => !open)}>
+              {showForm ? 'Bekor qilish' : '＋ Yangi agent'}
+            </Button>
+          </>
+        }
+      />
 
       {showForm && (
-        <form className="create-user-form" onSubmit={handleCreate}>
-          <h2>Yangi agent</h2>
-          <div className="create-user-form__grid create-user-form__grid--stacked">
-            <label>
-              Ro&apos;yxat
-              <select value={agentType} onChange={(event) => setAgentType(event.target.value)}>
-                {AGENT_TYPES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Nomi
-              <input
-                name="name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Masalan: Agent Zhang"
-                required
-              />
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? 'Yaratilmoqda...' : 'Yaratish'}
-          </button>
-        </form>
+        <InlineCreateCard title="Yangi agent" onSubmit={handleCreate} creating={creating}>
+          <Field label="Ro'yxat">
+            <select className="ui-select" value={agentType} onChange={(event) => setAgentType(event.target.value)}>
+              {AGENT_TYPES.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Nomi" required>
+            <input
+              className="ui-input"
+              name="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Masalan: Agent Zhang"
+              required
+              autoFocus
+            />
+          </Field>
+        </InlineCreateCard>
       )}
 
-      {loading && <p className="content-message">Yuklanmoqda...</p>}
-      {!loading && items.length === 0 && (
-        <p className="content-message">Agentlar topilmadi</p>
-      )}
-      {!loading && items.length > 0 && (
-        <div className="table-wrap table-wrap--fill">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Nomi</th>
-                <th>Ro&apos;yxat</th>
-                <th>Yaratilgan</th>
-                <th>Moliya</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="data-table__id">{item.id}</td>
-                  <td>{item.name}</td>
-                  <td>{getAgentTypeLabel(item.agent_type)}</td>
-                  <td className="data-table__date">{new Date(item.created_at).toLocaleString('uz-UZ')}</td>
-                  <td>
-                    <Link to={`/moliya/chiqim?agent_id=${item.id}`} className="table-action-link">
-                      Chiqim
-                    </Link>
-                    {' · '}
-                    <Link to={`/hisobot/agentlar?agent_id=${item.id}`} className="table-action-link">
-                      Hisobot
-                    </Link>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="danger-button danger-button--compact"
-                      disabled={deletingId === item.id}
-                      onClick={() => handleDelete(item.id)}
-                    >
-                      {deletingId === item.id ? '...' : 'O\'chirish'}
-                    </button>
-                  </td>
+      <Card>
+        {loading && <Skeleton rows={4} />}
+        {!loading && items.length === 0 && <EmptyState>Agentlar topilmadi</EmptyState>}
+        {!loading && items.length > 0 && (
+          <div className="ui-table-wrap ui-table-wrap--tall">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th className="ui-col-check">ID</th>
+                  <th>Nomi</th>
+                  <th>Ro&apos;yxat</th>
+                  <th>Yaratilgan</th>
+                  <th>Moliya</th>
+                  <th className="ui-col-actions" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="ui-muted">{item.id}</td>
+                    <td>
+                      <strong>{item.name}</strong>
+                    </td>
+                    <td>
+                      <Badge tone="info">{getAgentTypeLabel(item.agent_type)}</Badge>
+                    </td>
+                    <td className="ui-muted">{formatDateTime(item.created_at)}</td>
+                    <td>
+                      <div className="ui-row">
+                        <Link to={`/moliya/chiqim?agent_id=${item.id}`} className="ui-link">
+                          Chiqim
+                        </Link>
+                        <Link to={`/hisobot/agentlar?agent_id=${item.id}`} className="ui-link">
+                          Hisobot
+                        </Link>
+                      </div>
+                    </td>
+                    <td className="ui-col-actions">
+                      <Button variant="danger" size="sm" disabled={deletingId === item.id} onClick={() => handleDelete(item.id)}>
+                        {deletingId === item.id ? '...' : "O'chirish"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Page>
   )
 }
 

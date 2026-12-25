@@ -10,6 +10,8 @@ type Zayavka struct {
 	VolumeWidth            float64 `json:"volume_width"`
 	VolumeHeight           float64 `json:"volume_height"`
 	VolumeM3               float64 `json:"volume_m3"`
+	TenderAmountUSD        float64 `json:"tender_amount_usd"`
+	TenderAmountCNY        float64 `json:"tender_amount_cny"`
 	CargoReadyAt           string  `json:"cargo_ready_at,omitempty"`
 	SupplierID             int64   `json:"supplier_id,omitempty"`
 	SupplierName           string  `json:"supplier_name,omitempty"`
@@ -127,6 +129,8 @@ type CreateZayavkaRequest struct {
 	VolumeWidth      float64                 `json:"volume_width" binding:"gte=0"`
 	VolumeHeight     float64                 `json:"volume_height" binding:"gte=0"`
 	VolumeM3         float64                 `json:"volume_m3" binding:"gte=0"`
+	TenderAmountUSD  float64                 `json:"tender_amount_usd" binding:"gte=0"`
+	TenderAmountCNY  float64                 `json:"tender_amount_cny" binding:"gte=0"`
 	CargoReadyAt     string                  `json:"cargo_ready_at" binding:"required"`
 	VehicleDocuments []string                `json:"vehicle_documents"`
 	CargoItems       []ZayavkaCargoItemInput `json:"cargo_items"`
@@ -332,11 +336,40 @@ type WarehouseKirimHistoryItem struct {
 	Comment          string  `json:"comment,omitempty"`
 }
 
-type AcceptWarehouseChiqimRequest struct {
+type WarehouseChiqimLineInput struct {
 	BalanceItemID      int64   `json:"balance_item_id" binding:"required"`
 	DispatchedQuantity float64 `json:"dispatched_quantity" binding:"required,gt=0"`
-	RecipientName      string  `json:"recipient_name"`
 	Comment            string  `json:"comment"`
+}
+
+// AcceptWarehouseChiqimRequest — bitta GDN. Lines bo'sh bo'lsa BalanceItemID/DispatchedQuantity
+// bitta qator sifatida ishlatiladi (eski format). Ichki ombor uchun ReceiverID va CarNumber majburiy.
+type AcceptWarehouseChiqimRequest struct {
+	BalanceItemID      int64                      `json:"balance_item_id"`
+	DispatchedQuantity float64                    `json:"dispatched_quantity"`
+	RecipientName      string                     `json:"recipient_name"`
+	Comment            string                     `json:"comment"`
+	ReceiverID         int64                      `json:"receiver_id"`
+	TruckID            int64                      `json:"truck_id"`
+	CarNumber          string                     `json:"car_number"`
+	DriverName         string                     `json:"driver_name"`
+	DriverPhone        string                     `json:"driver_phone"`
+	Lines              []WarehouseChiqimLineInput `json:"lines" binding:"omitempty,dive"`
+}
+
+// NormalizedLines eski bitta-qatorli formatni Lines ga aylantiradi.
+func (r AcceptWarehouseChiqimRequest) NormalizedLines() []WarehouseChiqimLineInput {
+	if len(r.Lines) > 0 {
+		return r.Lines
+	}
+	if r.BalanceItemID <= 0 {
+		return nil
+	}
+	return []WarehouseChiqimLineInput{{
+		BalanceItemID:      r.BalanceItemID,
+		DispatchedQuantity: r.DispatchedQuantity,
+		Comment:            r.Comment,
+	}}
 }
 
 type WarehouseChiqimHistoryItem struct {
@@ -359,6 +392,11 @@ type WarehouseChiqimHistoryItem struct {
 	CarNumber          string  `json:"car_number,omitempty"`
 	LoadingDate        string  `json:"loading_date,omitempty"`
 	RecipientName      string  `json:"recipient_name,omitempty"`
+	GdnID              int64   `json:"gdn_id,omitempty"`
+	ReceiverID         int64   `json:"receiver_id,omitempty"`
+	DispatchCarNumber  string  `json:"dispatch_car_number,omitempty"`
+	DriverName         string  `json:"driver_name,omitempty"`
+	DriverPhone        string  `json:"driver_phone,omitempty"`
 	DispatchedBy       string  `json:"dispatched_by,omitempty"`
 	DispatchedByUserID int64   `json:"dispatched_by_user_id,omitempty"`
 	DispatchedAt       string  `json:"dispatched_at,omitempty"`

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { AgentAdvanceGrantModal, AgentAdvancePayModal } from '../components/moliya/AgentAdvance'
 import { MoliyaMovementsTable, MoliyaSummary } from '../components/moliya/MoliyaShared'
 import {
   fetchCashMovements,
@@ -8,6 +9,8 @@ import {
 } from '../services/api'
 import { formatMoneyWithCny } from '../utils/agentReport'
 import {
+  agentAdvancePayLimit,
+  agentAdvancePositions,
   agentPaidCny,
   agentPaidUsd,
   agentRemainingCny,
@@ -17,8 +20,10 @@ import {
   currentMonthRange,
   formatPayableClients,
   hasAgentRemaining,
+  hasMoney,
   payableKey,
 } from '../utils/moliya'
+import { Button, Card, EmptyState, Field, Fields, Page, PageHeader, Skeleton, Stat, Stats } from '../ui'
 
 const emptySummary = {
   balance_usd: 0,
@@ -54,6 +59,8 @@ function MoliyaChiqimPage() {
   const [payableItems, setPayableItems] = useState([])
   const [unpaidTotal, setUnpaidTotal] = useState({ usd: 0, cny: 0 })
   const [payableLoading, setPayableLoading] = useState(false)
+  const [grantOpen, setGrantOpen] = useState(false)
+  const [advancePayOpen, setAdvancePayOpen] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -123,6 +130,16 @@ function MoliyaChiqimPage() {
   }, [filters.agent_id])
 
   const agentSelected = Boolean(filters.agent_id)
+  const selectedAdvance = (summary.agent_advances || []).find((row) => String(row.id) === filters.agent_id)
+  const advance = agentSelected
+    ? { usd: Number(selectedAdvance?.balance_usd) || 0, cny: Number(selectedAdvance?.balance_cny) || 0 }
+    : { usd: Number(summary.agent_advance_total_usd) || 0, cny: Number(summary.agent_advance_total_cny) || 0 }
+  const advancePositions = useMemo(
+    () => (agentSelected ? agentAdvancePositions(payableItems) : []),
+    [agentSelected, payableItems],
+  )
+  const canPayFromAdvance =
+    agentSelected && advancePositions.some((row) => hasMoney(agentAdvancePayLimit(row, advance)))
 
   const emptyMessage = useMemo(() => {
     if (loading || movements.length) return ''
@@ -140,6 +157,13 @@ function MoliyaChiqimPage() {
     } catch {
       // keep current
     }
+  }
+
+  async function afterAdvanceSaved() {
+    setGrantOpen(false)
+    setAdvancePayOpen(false)
+    await load()
+    await refreshPayable()
   }
 
   function openDetail(item) {
@@ -163,123 +187,151 @@ function MoliyaChiqimPage() {
   }
 
   return (
-    <section className="content-card content-card--fill moliya-page">
-      <div className="moliya-top">
-        <div className="moliya-top__title">
-          <h1>Moliya — Agent</h1>
-          <p>Agentga tracking/transfer to&apos;lovi; mijoz remaining ham yangilanadi</p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title="Moliya — Kontragentlar (Chiqim)"
+        subtitle="Agentga tracking/transfer to'lovi va avans; mijoz qoldig'i ham yangilanadi"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              disabled={!canPayFromAdvance}
+              title={agentSelected ? undefined : 'Avval agentni tanlang'}
+              onClick={() => setAdvancePayOpen(true)}
+            >
+              💵 Avansdan to&apos;lash
+            </Button>
+            <Button variant="primary" onClick={() => setGrantOpen(true)}>
+              ＋ Oldindan berish
+            </Button>
+          </>
+        }
+      />
 
       <MoliyaSummary summary={summary} />
 
-      <div className="moliya-toolbar">
-        <select
-          value={filters.kind}
-          onChange={(e) => setFilters((c) => ({ ...c, kind: e.target.value }))}
-        >
-          <option value="">Barcha tur</option>
-          <option value={CASH_KIND.AGENT_PAYMENT_OUT}>Kassadan to&apos;lov</option>
-        </select>
-        <select
-          value={filters.agent_id}
-          onChange={(e) => setFilters((c) => ({ ...c, agent_id: e.target.value }))}
-        >
-          <option value="">Agent</option>
-          {agents.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          value={filters.from}
-          onChange={(e) => setFilters((c) => ({ ...c, from: e.target.value }))}
+      <Stats>
+        <Stat
+          label={agentSelected ? "Avans qoldig'i" : 'Agentlardagi avans (jami)'}
+          value={formatMoneyWithCny(advance.usd, advance.cny)}
+          tone={hasMoney(advance) ? 'success' : undefined}
         />
-        <input
-          type="date"
-          value={filters.to}
-          onChange={(e) => setFilters((c) => ({ ...c, to: e.target.value }))}
-        />
-        <label className="moliya-toolbar__check">
-          <input
-            type="checkbox"
-            checked={filters.include_voided}
-            onChange={(e) => setFilters((c) => ({ ...c, include_voided: e.target.checked }))}
-          />
-          Bekorlar
-        </label>
-      </div>
+      </Stats>
 
-      <div className="moliya-unpaid">
-        <div className="moliya-party-balance">
-          <div className="moliya-party-balance__item">
-            <span>To&apos;lanmagan jami</span>
-            <strong>{formatMoneyWithCny(unpaidTotal.usd, unpaidTotal.cny)}</strong>
-          </div>
-        </div>
-        <h2 className="moliya-unpaid__title">To&apos;lanmagan</h2>
-        {payableLoading ? (
-          <p className="content-message">Yuklanmoqda...</p>
-        ) : payableItems.length === 0 ? (
-          <p className="content-message">To&apos;lanadigan yozuv yo&apos;q</p>
-        ) : (
-          <table className="moliya-unpaid__table">
-            <thead>
-              <tr>
-                <th>Manba</th>
-                {!agentSelected ? <th>Agent</th> : null}
-                <th>Zayavka</th>
-                <th>Mijoz / to&apos;lashi kerak</th>
-                <th>Qarz</th>
-                <th>To&apos;langan</th>
-                <th>Qoldiq</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payableItems.map((item) => (
-                <tr
-                  key={payableKey(item)}
-                  className="moliya-unpaid__row"
-                  onClick={() => openDetail(item)}
-                >
-                  <td>{item.label}</td>
-                  {!agentSelected ? <td>{item.agent_name || '—'}</td> : null}
-                  <td>
-                    {item.zayavka_name ||
-                      (item.zayavka_id ? `#${item.zayavka_id}` : 'Aralash / —')}
-                  </td>
-                  <td>{formatPayableClients(item.clients)}</td>
-                  <td>{formatMoneyWithCny(item.charged_usd, item.charged_cny)}</td>
-                  <td>{formatMoneyWithCny(agentPaidUsd(item), agentPaidCny(item))}</td>
-                  <td
-                    className={
-                      hasAgentRemaining(item) ? 'moliya-unpaid__remaining--neg' : undefined
-                    }
-                  >
-                    {formatMoneyWithCny(agentRemainingUsd(item), agentRemainingCny(item))}
-                  </td>
-                </tr>
+      <Card>
+        <Fields>
+          <Field label="Tur">
+            <select className="ui-select" value={filters.kind} onChange={(e) => setFilters((c) => ({ ...c, kind: e.target.value }))}>
+              <option value="">Barcha tur</option>
+              <option value={CASH_KIND.AGENT_PAYMENT_OUT}>Kassadan to&apos;lov</option>
+              <option value={CASH_KIND.AGENT_ADVANCE_GRANT}>Agentga avans</option>
+              <option value={CASH_KIND.AGENT_ADVANCE_APPLY}>Avansdan to&apos;lov</option>
+            </select>
+          </Field>
+          <Field label="Agent">
+            <select className="ui-select" value={filters.agent_id} onChange={(e) => setFilters((c) => ({ ...c, agent_id: e.target.value }))}>
+              <option value="">Barcha agentlar</option>
+              {agents.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
               ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+            </select>
+          </Field>
+          <Field label="Sanadan">
+            <input type="date" className="ui-input" value={filters.from} onChange={(e) => setFilters((c) => ({ ...c, from: e.target.value }))} />
+          </Field>
+          <Field label="Sanagacha">
+            <input type="date" className="ui-input" value={filters.to} onChange={(e) => setFilters((c) => ({ ...c, to: e.target.value }))} />
+          </Field>
+          <label className="ui-field ui-check-field">
+            <input
+              type="checkbox"
+              className="ui-check"
+              checked={filters.include_voided}
+              onChange={(e) => setFilters((c) => ({ ...c, include_voided: e.target.checked }))}
+            />
+            Bekor qilinganlarni ko&apos;rsatish
+          </label>
+        </Fields>
+      </Card>
 
-      <div className="moliya-unpaid">
-        <h2 className="moliya-unpaid__title">
-          {filters.agent_id ? 'Harakatlar' : 'Chiqim harakatlari'}
-        </h2>
+      <Card
+        title="To'lanmagan"
+        icon="🧾"
+        count={payableItems.length}
+        actions={
+          <span className="ui-muted ui-text-sm">
+            Jami: <strong className="ui-amount--out">{formatMoneyWithCny(unpaidTotal.usd, unpaidTotal.cny)}</strong>
+          </span>
+        }
+      >
+        {payableLoading ? (
+          <Skeleton rows={3} />
+        ) : payableItems.length === 0 ? (
+          <EmptyState>To&apos;lanadigan yozuv yo&apos;q</EmptyState>
+        ) : (
+          <div className="ui-table-wrap">
+            <table className="ui-table ui-table--clickable">
+              <thead>
+                <tr>
+                  <th>Manba</th>
+                  {!agentSelected ? <th>Agent</th> : null}
+                  <th>Zayavka</th>
+                  <th>Mijoz / to&apos;lashi kerak</th>
+                  <th className="ui-num">Qarz</th>
+                  <th className="ui-num">To&apos;langan</th>
+                  <th className="ui-num">Qoldiq</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payableItems.map((item) => (
+                  <tr key={payableKey(item)} onClick={() => openDetail(item)}>
+                    <td>
+                      <strong>{item.label}</strong>
+                    </td>
+                    {!agentSelected ? <td>{item.agent_name || '—'}</td> : null}
+                    <td>{item.zayavka_name || (item.zayavka_id ? `#${item.zayavka_id}` : 'Aralash / —')}</td>
+                    <td className="ui-text-sm">{formatPayableClients(item.clients)}</td>
+                    <td className="ui-num">{formatMoneyWithCny(item.charged_usd, item.charged_cny)}</td>
+                    <td className="ui-num">{formatMoneyWithCny(agentPaidUsd(item), agentPaidCny(item))}</td>
+                    <td className={`ui-num${hasAgentRemaining(item) ? ' ui-amount--out' : ''}`}>
+                      {formatMoneyWithCny(agentRemainingUsd(item), agentRemainingCny(item))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title={filters.agent_id ? 'Harakatlar' : 'Chiqim harakatlari'} icon="↔" count={movements.length}>
         {loading ? (
-          <p className="content-message">Yuklanmoqda...</p>
+          <Skeleton rows={4} />
         ) : emptyMessage ? (
-          <p className="content-message">{emptyMessage}</p>
+          <EmptyState>{emptyMessage}</EmptyState>
         ) : (
           <MoliyaMovementsTable movements={movements} voidingId={voidingId} onVoid={handleVoid} />
         )}
-      </div>
-    </section>
+      </Card>
+
+      <AgentAdvanceGrantModal
+        open={grantOpen}
+        agents={agents}
+        initialAgentId={filters.agent_id}
+        onClose={() => setGrantOpen(false)}
+        onSaved={afterAdvanceSaved}
+      />
+      <AgentAdvancePayModal
+        open={advancePayOpen}
+        agentId={filters.agent_id}
+        positions={advancePositions}
+        advance={advance}
+        onClose={() => setAdvancePayOpen(false)}
+        onSaved={afterAdvanceSaved}
+      />
+    </Page>
   )
 }
 

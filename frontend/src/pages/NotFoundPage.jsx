@@ -1,16 +1,14 @@
-import { Link } from 'react-router-dom'
+import { ButtonLink } from '../ui'
 
 function NotFoundPage() {
   return (
-    <section className="content-card content-card--fill not-found-page">
-      <p className="not-found-page__code">404</p>
-      <h1>Sahifa topilmadi</h1>
-      <p className="content-message">
-        Siz izlayotgan sahifa mavjud emas yoki uni ko&apos;rish uchun ruxsatingiz yo&apos;q.
-      </p>
-      <Link to="/" className="primary-button">
+    <section className="ui-notfound">
+      <p className="ui-notfound__code">404</p>
+      <h1 className="ui-page__title">Sahifa topilmadi</h1>
+      <p className="ui-muted">Siz izlayotgan sahifa mavjud emas yoki uni ko&apos;rish uchun ruxsatingiz yo&apos;q.</p>
+      <ButtonLink to="/" variant="primary">
         Bosh sahifaga qaytish
-      </Link>
+      </ButtonLink>
     </section>
   )
 }

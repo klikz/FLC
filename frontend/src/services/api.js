@@ -99,6 +99,11 @@ export async function updateUserPassword(id, password) {
   return data
 }
 
+export async function wipeData() {
+  const { data } = await api.post('/admin/wipe')
+  return data
+}
+
 export async function deleteUser(id) {
   const { data } = await api.delete(`/admin/users/${id}`)
   return data
@@ -112,6 +117,11 @@ export async function createZayavka(payload) {
 export async function fetchActiveZayavkas() {
   const { data } = await api.get('/zayavkas/active')
   return data.zayavkas
+}
+
+export async function fetchDashboard() {
+  const { data } = await api.get('/dashboard')
+  return data
 }
 
 export async function fetchZayavkaAlerts() {
@@ -288,9 +298,19 @@ export async function fetchWarehouseTransfer(id) {
   return data
 }
 
-export async function addWarehouseTransferExtraCost(id, amountUsd, comment) {
+export async function addWarehouseTransferExtraCost(id, amountUsd, comment, amountCny = 0) {
   const { data } = await api.post(`/warehouse-transfers/${id}/extra-costs`, {
-    amount_usd: Number(amountUsd),
+    amount_usd: Number(amountUsd) || 0,
+    amount_cny: Number(amountCny) || 0,
+    comment: String(comment || '').trim(),
+  })
+  return data
+}
+
+export async function addWarehouseTransferFuraCost(id, amountUsd, comment, amountCny = 0) {
+  const { data } = await api.post(`/warehouse-transfers/${id}/fura-costs`, {
+    amount_usd: Number(amountUsd) || 0,
+    amount_cny: Number(amountCny) || 0,
     comment: String(comment || '').trim(),
   })
   return data
@@ -335,6 +355,71 @@ export async function fetchAgents(agentType = '') {
   const params = agentType ? { type: agentType } : undefined
   const { data } = await api.get('/agents', { params })
   return data.agents
+}
+
+export async function fetchTrucks() {
+  const { data } = await api.get('/trucks')
+  return data.trucks
+}
+
+export async function fetchTruck(id) {
+  const { data } = await api.get(`/trucks/${id}`)
+  return data.truck
+}
+
+export async function createTruck(payload) {
+  const { data } = await api.post('/trucks', payload)
+  return data.truck
+}
+
+export async function updateTruck(id, payload) {
+  const { data } = await api.put(`/trucks/${id}`, payload)
+  return data.truck
+}
+
+export async function deleteTruck(id) {
+  const { data } = await api.delete(`/trucks/${id}`)
+  return data
+}
+
+export async function uploadTruckFiles(id, fileType, files) {
+  const formData = new FormData()
+  formData.append('file_type', fileType)
+  files.forEach((file) => formData.append('files', file))
+  const { data } = await api.post(`/trucks/${id}/files`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return data.files
+}
+
+export async function deleteTruckFile(id, path) {
+  const { data } = await api.delete(`/trucks/${id}/files`, { data: { path } })
+  return data.files
+}
+
+export async function fetchTruckReport(params = {}) {
+  const { data } = await api.get('/reports/trucks', { params })
+  return data
+}
+
+export async function fetchZayavkaReport(params = {}) {
+  const { data } = await api.get('/reports/zayavkas', { params })
+  return data
+}
+
+export async function fetchZayavkaReportDetail(id) {
+  const { data } = await api.get(`/reports/zayavkas/${id}`)
+  return data
+}
+
+export async function rateTruckTrip(kind, id, payload) {
+  const { data } = await api.patch(`/reports/trucks/${kind}/${id}/rating`, payload)
+  return data
+}
+
+export async function updateTruckTripArrival(kind, id, arrivedAt) {
+  const { data } = await api.patch(`/reports/trucks/${kind}/${id}/arrival`, { arrived_at: arrivedAt || '' })
+  return data
 }
 
 export async function fetchAgentReport(params = {}) {
@@ -397,6 +482,12 @@ export async function createCashMovement(payload, scope) {
           ? '/cash-movements/ombor'
           : '/cash-movements'
   const { data } = await api.post(path, payload)
+  return data
+}
+
+/** Kompaniya mijoz balansidan agent va/yoki omborga to'laydi (bitta tranzaksiya). */
+export async function payForReceiver(payload) {
+  const { data } = await api.post('/cash-movements/receiver-pay', payload)
   return data
 }
 
@@ -490,6 +581,36 @@ export async function deleteZayavkaStatus(code) {
   return data
 }
 
+export async function fetchGpsLocations() {
+  const { data } = await api.get('/gps/locations')
+  return data
+}
+
+export async function ecoGpsDevice(imei, minutes) {
+  const { data } = await api.post('/gps/eco', { imei, minutes })
+  return data
+}
+
+export async function fetchGpsUsb() {
+  const { data } = await api.get('/gps/usb')
+  return data
+}
+
+export async function configureGpsUsb(server) {
+  const { data } = await api.post('/gps/usb/configure', { server }, { timeout: 60000 })
+  return data.result
+}
+
+export async function fetchZayavkaGps(zayavkaId) {
+  const { data } = await api.get(`/gps/zayavka/${zayavkaId}`)
+  return data.tracks || []
+}
+
+export async function fetchTrackingGps(trackingId) {
+  const { data } = await api.get(`/gps/tracking/${trackingId}`)
+  return data.tracks || []
+}
+
 export async function fetchTrackings() {
   const { data } = await api.get('/trackings')
   return data.trackings
@@ -502,6 +623,11 @@ export async function fetchTracking(id) {
 
 export async function createTracking(payload) {
   const { data } = await api.post('/trackings', payload)
+  return data.tracking
+}
+
+export async function updateTracking(id, payload) {
+  const { data } = await api.put(`/trackings/${id}`, payload)
   return data.tracking
 }
 

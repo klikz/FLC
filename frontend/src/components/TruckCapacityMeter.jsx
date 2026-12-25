@@ -1,7 +1,33 @@
+import { Progress } from '../ui'
+
 function formatNum(value, digits = 2) {
   const number = Number(value)
   if (!Number.isFinite(number)) return '—'
   return number.toFixed(digits)
+}
+
+function CapacityRow({ label, used, max, unit, digits, over, hardLimit }) {
+  const pct = max > 0 ? (used / max) * 100 : 0
+  const free = Math.max(max - used, 0)
+  const tone = over ? (hardLimit ? 'danger' : 'warn') : pct >= 85 ? 'warn' : 'success'
+  return (
+    <div className={`ui-capacity__row${over ? ' is-over' : ''}`}>
+      <div className="ui-capacity__label">
+        <span>{label}</span>
+        <strong>
+          {formatNum(used, digits)} / {formatNum(max, digits)} {unit}
+        </strong>
+      </div>
+      <Progress value={pct} tone={tone} />
+      <span className={over ? 'ui-field__error' : 'ui-field__hint'}>
+        {over
+          ? hardLimit
+            ? `Limitdan oshdi — +${formatNum(used - max, digits)} ${unit}`
+            : `Default dan yuqori — +${formatNum(used - max, digits)} ${unit}`
+          : `Bo'sh: ${formatNum(free, digits)} ${unit}`}
+      </span>
+    </div>
+  )
 }
 
 function TruckCapacityMeter({
@@ -11,59 +37,31 @@ function TruckCapacityMeter({
   usedVolumeM3 = 0,
   weightOver = false,
   volumeOver = false,
-  /** When true: weight over Max is a hard error. When false: soft warn. */
+  /** true: og'irlik limitdan oshishi xato; false: ogohlantirish. */
   weightHardLimit = false,
-  /** When true: volume over Max is a hard error. When false: soft warn. */
+  /** true: hajm limitdan oshishi xato; false: ogohlantirish. */
   volumeHardLimit = false,
 }) {
-  const weightPct = maxWeightKg > 0 ? Math.min((usedWeightKg / maxWeightKg) * 100, 140) : 0
-  const volumePct = maxVolumeM3 > 0 ? Math.min((usedVolumeM3 / maxVolumeM3) * 100, 140) : 0
-  const freeWeight = Math.max(maxWeightKg - usedWeightKg, 0)
-  const freeVolume = Math.max(maxVolumeM3 - usedVolumeM3, 0)
-  const weightTone = weightHardLimit ? 'is-error' : 'is-warn'
-  const weightTextTone = weightHardLimit ? 'is-error-text' : 'is-warn-text'
-  const volumeTone = volumeHardLimit ? 'is-error' : 'is-warn'
-  const volumeTextTone = volumeHardLimit ? 'is-error-text' : 'is-warn-text'
-
   return (
-    <div className="truck-capacity-meter">
-      <div className="truck-capacity-meter__row">
-        <div className="truck-capacity-meter__head">
-          <span>Og&apos;irlik</span>
-          <strong>
-            {formatNum(usedWeightKg, 1)} / {formatNum(maxWeightKg, 1)} kg
-          </strong>
-        </div>
-        <div className={`truck-capacity-meter__bar ${weightOver ? weightTone : ''}`}>
-          <span style={{ width: `${Math.min(weightPct, 100)}%` }} />
-        </div>
-        <small className={weightOver ? weightTextTone : ''}>
-          {weightOver
-            ? weightHardLimit
-              ? `Limitdan oshdi — yaratish mumkin emas (+${formatNum(usedWeightKg - maxWeightKg, 1)} kg)`
-              : `Default dan yuqori (+${formatNum(usedWeightKg - maxWeightKg, 1)} kg)`
-            : `Bo'sh: ${formatNum(freeWeight, 1)} kg`}
-        </small>
-      </div>
-
-      <div className="truck-capacity-meter__row">
-        <div className="truck-capacity-meter__head">
-          <span>Hajm</span>
-          <strong>
-            {formatNum(usedVolumeM3, 2)} / {formatNum(maxVolumeM3, 2)} m³
-          </strong>
-        </div>
-        <div className={`truck-capacity-meter__bar ${volumeOver ? volumeTone : ''}`}>
-          <span style={{ width: `${Math.min(volumePct, 100)}%` }} />
-        </div>
-        <small className={volumeOver ? volumeTextTone : ''}>
-          {volumeOver
-            ? volumeHardLimit
-              ? `Limitdan oshdi — yaratish mumkin emas (+${formatNum(usedVolumeM3 - maxVolumeM3, 2)} m³)`
-              : `Default dan yuqori (+${formatNum(usedVolumeM3 - maxVolumeM3, 2)} m³)`
-            : `Bo'sh: ${formatNum(freeVolume, 2)} m³`}
-        </small>
-      </div>
+    <div className="ui-capacity">
+      <CapacityRow
+        label="Og'irlik"
+        used={usedWeightKg}
+        max={maxWeightKg}
+        unit="kg"
+        digits={1}
+        over={weightOver}
+        hardLimit={weightHardLimit}
+      />
+      <CapacityRow
+        label="Hajm"
+        used={usedVolumeM3}
+        max={maxVolumeM3}
+        unit="m³"
+        digits={2}
+        over={volumeOver}
+        hardLimit={volumeHardLimit}
+      />
     </div>
   )
 }
